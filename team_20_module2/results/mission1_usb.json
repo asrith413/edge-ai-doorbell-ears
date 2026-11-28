@@ -1,0 +1,67 @@
+{
+  "port": "COM6",
+  "vid_pid": "303A:1001 (native USB CDC)",
+  "note": "baud setting is ignored by USB CDC; port re-enumerated as COM6 after user reconnected the USB cable",
+  "bauds": {
+    "115200": {
+      "baud": 115200,
+      "bytes_sent": 160000,
+      "send_seconds": 0.3592906999983825,
+      "bytes_per_s": 445321.8521957855
+    },
+    "921600": {
+      "baud": 921600,
+      "bytes_sent": 160000,
+      "send_seconds": 0.35344059999624733,
+      "bytes_per_s": 452692.7579958239
+    },
+    "2000000": {
+      "baud": 2000000,
+      "bytes_sent": 160000,
+      "send_seconds": 0.35206099999777507,
+      "bytes_per_s": 454466.69753540197
+    }
+  },
+  "realtime": [
+    {
+      "fs": 16000,
+      "bits": 32,
+      "audio_s": 1.0,
+      "send_s": 1.003490100003546,
+      "ratio": 1.003490100003546,
+      "carries": true
+    },
+    {
+      "fs": 16000,
+      "bits": 16,
+      "audio_s": 1.0,
+      "send_s": 1.002061600003799,
+      "ratio": 1.002061600003799,
+      "carries": true
+    },
+    {
+      "fs": 16000,
+      "bits": 8,
+      "audio_s": 1.0,
+      "send_s": 1.001686099996732,
+      "ratio": 1.001686099996732,
+      "carries": true
+    },
+    {
+      "fs": 8000,
+      "bits": 16,
+      "audio_s": 1.0,
+      "send_s": 1.0017216999985976,
+      "ratio": 1.0017216999985976,
+      "carries": true
+    },
+    {
+      "fs": 8000,
+      "bits": 8,
+      "audio_s": 1.0,
+      "send_s": 1.0013744000025326,
+      "ratio": 1.0013744000025326,
+      "carries": true
+    }
+  ]
+}

@@ -1,0 +1,200 @@
+{
+  "predictions": {
+    "packets": 7200,
+    "samples": 2304000,
+    "feature_frames": 7199,
+    "bytes": 4608000
+  },
+  "full_run": {
+    "packets_sent": 7200,
+    "bytes_sent": 4608000,
+    "send_seconds": 144.0,
+    "audio_seconds": 144.0,
+    "expected_features": 7199,
+    "received_features": 7199,
+    "lost_features": 0,
+    "bad_crc_back": 0,
+    "frames_ok": 7201,
+    "seq_gaps": 0,
+    "bad_crc": 0,
+    "bad_len": 0,
+    "dup": 0,
+    "samples": 2304000,
+    "stored": 4608000,
+    "store_full": 0,
+    "features": 7199,
+    "uart_errors": 0,
+    "avg_us": 1623,
+    "max_us": 1817,
+    "why": "end"
+  },
+  "save": {
+    "sent_crc": "03d8b1c1",
+    "reply": {
+      "n": 4608000,
+      "us": 29592432,
+      "crc": 64532929
+    },
+    "flash": {
+      "where": "flash",
+      "n": 4608000,
+      "crc": 64532929
+    },
+    "crc_ok": true,
+    "dump_crc_ok": true,
+    "dump_bytes": 4608000,
+    "dump_ok": true,
+    "fs_room_left": 2580480,
+    "info": {
+      "fs_total": 7208960,
+      "fs_used": 4628480
+    }
+  },
+  "after_power_cycle": {
+    "flash": {
+      "where": "flash",
+      "n": 4608000,
+      "crc": 64532929
+    },
+    "psram": {
+      "where": "psram",
+      "n": 0,
+      "crc": 0
+    },
+    "flash_dump_ok": true,
+    "psram_dump_len": 0
+  },
+  "dataset": {
+    "total_frames": 7199,
+    "kept_frames": 7056,
+    "dropped_straddling": 143,
+    "per_class": {
+      "on": 1176,
+      "off": 1176,
+      "stop": 1176,
+      "go": 1176,
+      "_unknown": 1176,
+      "_silence": 1176
+    }
+  },
+  "skip": {
+    "port": "COM3",
+    "skip": [
+      10,
+      11,
+      200
+    ],
+    "packets_sent": 7197,
+    "frames_ok": 7198,
+    "seq_gaps": 3,
+    "bad_crc": 0,
+    "samples": 2303040,
+    "expected_features": 7199,
+    "received_features": 7194,
+    "lost_features": 5,
+    "lost_samples_expected": 960,
+    "first_sample_non_multiple": 0,
+    "per_class": {
+      "on": 1172,
+      "off": 1176,
+      "stop": 1176,
+      "go": 1176,
+      "_unknown": 1176,
+      "_silence": 1176
+    },
+    "first_samples_around_gap1": [
+      2560,
+      3840,
+      4160
+    ],
+    "first_samples_around_gap2": [
+      62720,
+      63040,
+      63360,
+      64320,
+      64640,
+      64960,
+      65280
+    ],
+    "seconds": 51.20322419999866
+  },
+  "speed_search": [
+    {
+      "port": "COM3",
+      "speed": 1.0,
+      "send_s": 5.007552499999292,
+      "audio_s": 5.0,
+      "lost": 0,
+      "seq_gaps": 0,
+      "bad_crc": 0,
+      "uart_errors": 0,
+      "avg_us": 1624,
+      "summary": true
+    },
+    {
+      "port": "COM3",
+      "speed": 2.0,
+      "send_s": 2.5078693999676034,
+      "audio_s": 5.0,
+      "lost": 0,
+      "seq_gaps": 0,
+      "bad_crc": 0,
+      "uart_errors": 0,
+      "avg_us": 1625,
+      "summary": true
+    },
+    {
+      "port": "COM3",
+      "speed": 4.0,
+      "send_s": 1.772297499992419,
+      "audio_s": 5.0,
+      "lost": 0,
+      "seq_gaps": 0,
+      "bad_crc": 0,
+      "uart_errors": 0,
+      "avg_us": 1665,
+      "summary": true
+    },
+    {
+      "port": "COM3",
+      "speed": 8.0,
+      "send_s": 1.7736565999803133,
+      "audio_s": 5.0,
+      "lost": 0,
+      "seq_gaps": 0,
+      "bad_crc": 0,
+      "uart_errors": 0,
+      "avg_us": 1667,
+      "summary": true
+    },
+    {
+      "port": "COM3",
+      "speed": 12.0,
+      "send_s": 1.7707942999550141,
+      "audio_s": 5.0,
+      "lost": 0,
+      "seq_gaps": 0,
+      "bad_crc": 0,
+      "uart_errors": 0,
+      "avg_us": 1666,
+      "summary": true
+    },
+    {
+      "port": "COM3",
+      "speed": 16.0,
+      "send_s": 1.7752517000189982,
+      "audio_s": 5.0,
+      "lost": 0,
+      "seq_gaps": 0,
+      "bad_crc": 0,
+      "uart_errors": 0,
+      "avg_us": 1667,
+      "summary": true
+    }
+  ],
+  "fastest_zero_loss_921600": null,
+  "fastest_zero_loss_2000000": null,
+  "fastest_zero_loss_COM6": 4.0,
+  "fastest_zero_loss_note": "COM3 CH343 was unplugged when the native USB port was reconnected; COM3 throughput measured in mission1.json implies ~5.8x real time, but the zero-loss search on COM3 was not repeated.",
+  "fastest_zero_loss_COM3": 16.0
+}

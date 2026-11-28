@@ -1,0 +1,195 @@
+{
+  "room": {
+    "whine": 6405.836448554517,
+    "whine_amp": 0.0497581630431688,
+    "hum": 100.0,
+    "noise": 0.006497624048224476
+  },
+  "antialias": {
+    "whine_true_hz": 6405.836448554517,
+    "peak_48k_hz": 6405.825116002051,
+    "alias_measured_hz": 1594.1737924082279,
+    "alias_predicted_hz": 1594.1635514454829,
+    "alias_db": 0.78172543059651,
+    "filtered_peak_hz": 347.97925072412323,
+    "filtered_peak_db": -47.04094130918534,
+    "attenuation_db": 47.82266673978185
+  },
+  "sqnr": [
+    {
+      "clip": "word",
+      "bits": 16,
+      "S": 1.0,
+      "sqnr_db": 79.64942792278167,
+      "clipped": 0.0
+    },
+    {
+      "clip": "word",
+      "bits": 8,
+      "S": 1.0,
+      "sqnr_db": 31.450545303912996,
+      "clipped": 0.0
+    },
+    {
+      "clip": "word",
+      "bits": 8,
+      "S": 0.5,
+      "sqnr_db": 37.444467956237226,
+      "clipped": 6.25e-05
+    },
+    {
+      "clip": "word",
+      "bits": 8,
+      "S": 0.25,
+      "sqnr_db": 14.700534948018397,
+      "clipped": 0.02775
+    },
+    {
+      "clip": "silence",
+      "bits": 16,
+      "S": 1.0,
+      "sqnr_db": 72.29094243095696,
+      "clipped": 0.0
+    },
+    {
+      "clip": "silence",
+      "bits": 8,
+      "S": 1.0,
+      "sqnr_db": 24.015397941831964,
+      "clipped": 0.0
+    },
+    {
+      "clip": "silence",
+      "bits": 8,
+      "S": 0.5,
+      "sqnr_db": 30.072076958300798,
+      "clipped": 0.0
+    },
+    {
+      "clip": "silence",
+      "bits": 8,
+      "S": 0.25,
+      "sqnr_db": 36.072449169122216,
+      "clipped": 0.0
+    }
+  ],
+  "info_before": {
+    "cpu_mhz": 240,
+    "heap_free": 292048,
+    "heap_largest": 237556,
+    "psram_size": 8388608,
+    "psram_free": 8350688,
+    "psram_largest": 8257524,
+    "flash_chip": 16777216,
+    "fs_total": 7208960,
+    "fs_used": 4628480,
+    "stored": 0,
+    "where": "none"
+  },
+  "sram_max_bytes": 122880,
+  "sram_seconds_i16": 3.84,
+  "sram_seconds_i8": 7.68,
+  "psram_alloc": {
+    "1000000": {
+      "ok": true,
+      "msg": ""
+    },
+    "4608000": {
+      "ok": true,
+      "msg": ""
+    },
+    "7500000": {
+      "ok": true,
+      "msg": ""
+    },
+    "9000000": {
+      "ok": false,
+      "msg": "ERR alloc psram want=9000000 largest=8257524"
+    }
+  },
+  "flash_needed_144_i16": 4608000,
+  "flash_free_at_start": 2580480,
+  "save": {
+    "sent_bytes": 96000,
+    "sent_crc": "668c1c39",
+    "save": {
+      "n": 96000,
+      "us": 230486,
+      "crc": 1720458297
+    },
+    "flash": {
+      "where": "flash",
+      "n": 96000,
+      "crc": 1720458297
+    },
+    "psram": {
+      "where": "psram",
+      "n": 96000,
+      "crc": 1720458297
+    },
+    "dump_ok": true,
+    "psram_dump_ok": true,
+    "board": {
+      "why": "end",
+      "frames_ok": 151,
+      "bad_crc": 0,
+      "bad_len": 0,
+      "seq_gaps": 0,
+      "dup": 0,
+      "samples": 48000,
+      "stored": 96000,
+      "where": "psram",
+      "store_full": 0,
+      "features": 0,
+      "max_us": 0,
+      "avg_us": 0,
+      "uart_errors": 0,
+      "ms": 1098
+    },
+    "info_after_save": {
+      "cpu_mhz": 240,
+      "heap_free": 281056,
+      "heap_largest": 124916,
+      "psram_size": 8388608,
+      "psram_free": 8254428,
+      "psram_largest": 8126452,
+      "flash_chip": 16777216,
+      "fs_total": 7208960,
+      "fs_used": 106496,
+      "stored": 96000,
+      "where": "psram"
+    }
+  },
+  "after_reset": {
+    "flash": {
+      "where": "flash",
+      "n": 96000,
+      "crc": 1720458297
+    },
+    "psram": {
+      "where": "psram",
+      "n": 0,
+      "crc": 0
+    },
+    "sram": {
+      "where": "sram",
+      "n": 0,
+      "crc": 0
+    },
+    "flash_dump_ok": true,
+    "psram_dump_len": 0,
+    "info": {
+      "cpu_mhz": 240,
+      "heap_free": 291724,
+      "heap_largest": 237556,
+      "psram_size": 8388608,
+      "psram_free": 8350688,
+      "psram_largest": 8257524,
+      "flash_chip": 16777216,
+      "fs_total": 7208960,
+      "fs_used": 106496,
+      "stored": 0,
+      "where": "none"
+    }
+  }
+}

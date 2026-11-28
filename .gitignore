@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyd
+*.log
+
+# Caches
+mplcache/
+.pytest_cache/
+
+# Audio scratch / recordings
+*.wav
+*.mp3
+*.m4a
+
+# Build artifacts
+doorbell_board_starter/build/
+build/
+
+# OS specific
+.DS_Store
+Thumbs.db
+desktop.ini

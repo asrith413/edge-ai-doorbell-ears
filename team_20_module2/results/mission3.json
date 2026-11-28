@@ -1,0 +1,186 @@
+{
+  "class_clips": {
+    "on": 0,
+    "off": 24,
+    "stop": 48,
+    "go": 72,
+    "_unknown": 96,
+    "_silence": 120
+  },
+  "speed1": [
+    {
+      "baud": 921600,
+      "frames": 499,
+      "expected": 499,
+      "lost": 0,
+      "compute_us_avg": 1632.2364729458918,
+      "compute_us_max": 1807,
+      "lag_ms_median": 22.598299954552203,
+      "lag_ms_max": 2620.498799951747,
+      "send_s": 12.36703879997367,
+      "board": {
+        "why": "end",
+        "frames_ok": 501,
+        "bad_crc": 0,
+        "bad_len": 0,
+        "seq_gaps": 0,
+        "dup": 0,
+        "samples": 160000,
+        "stored": 0,
+        "where": "none",
+        "store_full": 0,
+        "features": 499,
+        "max_us": 1807,
+        "avg_us": 1632,
+        "uart_errors": 0,
+        "ms": 12348
+      }
+    },
+    {
+      "baud": 2000000,
+      "frames": 499,
+      "expected": 499,
+      "lost": 0,
+      "compute_us_avg": 1627.1422845691384,
+      "compute_us_max": 1814,
+      "lag_ms_median": 17.183299991302192,
+      "lag_ms_max": 103.4906999557279,
+      "send_s": 10.004370799986646,
+      "board": {
+        "why": "end",
+        "frames_ok": 501,
+        "bad_crc": 0,
+        "bad_len": 0,
+        "seq_gaps": 0,
+        "dup": 0,
+        "samples": 160000,
+        "stored": 0,
+        "where": "none",
+        "store_full": 0,
+        "features": 499,
+        "max_us": 1814,
+        "avg_us": 1627,
+        "uart_errors": 0,
+        "ms": 9985
+      }
+    }
+  ],
+  "fastest": {
+    "feat=0": {
+      "feat": false,
+      "send_s": 1.7679837999748997,
+      "audio_s": 10.0,
+      "speedup": 5.656160424174685,
+      "frames": 0,
+      "compute_us_avg": 0,
+      "board": {
+        "why": "end",
+        "frames_ok": 501,
+        "bad_crc": 0,
+        "bad_len": 0,
+        "seq_gaps": 0,
+        "dup": 0,
+        "samples": 160000,
+        "stored": 0,
+        "where": "none",
+        "store_full": 0,
+        "features": 0,
+        "max_us": 0,
+        "avg_us": 0,
+        "uart_errors": 0,
+        "ms": 1767
+      }
+    },
+    "feat=1": {
+      "feat": true,
+      "send_s": 1.7596811999683268,
+      "audio_s": 10.0,
+      "speedup": 5.682847552261167,
+      "frames": 499,
+      "compute_us_avg": 1715.6432865731463,
+      "board": {
+        "why": "end",
+        "frames_ok": 501,
+        "bad_crc": 0,
+        "bad_len": 0,
+        "seq_gaps": 0,
+        "dup": 0,
+        "samples": 160000,
+        "stored": 0,
+        "where": "none",
+        "store_full": 0,
+        "features": 499,
+        "max_us": 1945,
+        "avg_us": 1715,
+        "uart_errors": 0,
+        "ms": 1761
+      }
+    }
+  },
+  "settings": {
+    "logmel40_30_20": {
+      "frames": 249,
+      "expected": 249,
+      "lost": 0,
+      "dim": 40,
+      "compute_us_avg": 1624.3534136546184,
+      "compute_us_max": 1809,
+      "bytes_back_s": 9050.0,
+      "budget_us": 20000.0,
+      "board": {
+        "why": "end",
+        "frames_ok": 251,
+        "bad_crc": 0,
+        "bad_len": 0,
+        "seq_gaps": 0,
+        "dup": 0,
+        "samples": 80000,
+        "stored": 0,
+        "where": "none",
+        "store_full": 0,
+        "features": 249,
+        "max_us": 1809,
+        "avg_us": 1624,
+        "uart_errors": 0,
+        "ms": 4985
+      }
+    },
+    "mfcc13_25_10": {
+      "frames": 498,
+      "expected": 498,
+      "lost": 0,
+      "dim": 13,
+      "compute_us_avg": 1648.9979919678715,
+      "compute_us_max": 1843,
+      "bytes_back_s": 7300.0,
+      "budget_us": 10000.0,
+      "board": {
+        "why": "end",
+        "frames_ok": 251,
+        "bad_crc": 0,
+        "bad_len": 0,
+        "seq_gaps": 0,
+        "dup": 0,
+        "samples": 80000,
+        "stored": 0,
+        "where": "none",
+        "store_full": 0,
+        "features": 498,
+        "max_us": 1843,
+        "avg_us": 1648,
+        "uart_errors": 0,
+        "ms": 4987
+      }
+    }
+  },
+  "board_vs_numpy": {
+    "frames": 49,
+    "max_db": 9.5367431640625e-05,
+    "mean_db": 2.3340351162914885e-06,
+    "p99_db": 1.52587890625e-05
+  },
+  "compute_before_us": 1855934,
+  "compute_after_us": 1632.2364729458918,
+  "speedup": 1137.0497049673045,
+  "note_usb": "native USB CDC port was not enumerated on this laptop; both measurements are on the COM3 UART bridge"
+}
