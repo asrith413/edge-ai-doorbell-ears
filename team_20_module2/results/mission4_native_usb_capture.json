@@ -1,0 +1,68 @@
+{
+  "port": "COM4",
+  "baud": 921600,
+  "full_run": {
+    "packets_sent": 7200,
+    "expected_samples": 2304000,
+    "received_samples": 2304000,
+    "received_bytes": 4608000,
+    "audio_seconds": 144.0,
+    "host_send_seconds": 144.00215720001142,
+    "board_seconds": 143.992,
+    "host_speed": 0.9999850196687788,
+    "received_bytes_per_s": 32001.7778765487,
+    "expected_features": 7199,
+    "received_features": 7199,
+    "return_crc_errors": 0,
+    "return_length_errors": 0,
+    "return_duplicates": 0,
+    "board": {
+      "why": "end",
+      "frames_ok": 7201,
+      "bad_crc": 0,
+      "bad_len": 0,
+      "seq_gaps": 0,
+      "dup": 0,
+      "samples": 2304000,
+      "stored": 4608000,
+      "where": "psram",
+      "store_full": 0,
+      "features": 7199,
+      "max_us": 1812,
+      "avg_us": 1620,
+      "uart_errors": 0,
+      "ms": 143992
+    },
+    "clean": true,
+    "zero_loss": true
+  },
+  "save": {
+    "sent_crc": "03d8b1c1",
+    "reply": {
+      "n": 4608000,
+      "us": 36576668,
+      "crc": 64532929
+    },
+    "flash": {
+      "where": "flash",
+      "n": 4608000,
+      "crc": 64532929
+    },
+    "fits": true,
+    "crc_ok": true,
+    "fs_room_left": 2580480
+  },
+  "per_class": {
+    "on": 1176,
+    "off": 1176,
+    "stop": 1176,
+    "go": 1176,
+    "_unknown": 1176,
+    "_silence": 1176
+  },
+  "status": "saved",
+  "comparison_with_committed_dataset": {
+    "max_difference_db": 0.0,
+    "coordinates_and_labels_match": true
+  }
+}

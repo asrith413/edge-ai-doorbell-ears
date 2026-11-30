@@ -118,5 +118,7 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except KeyboardInterrupt:
+        raise SystemExit("Mission 4 interrupted. Completed checkpoints are recorded in the output folder.") from None
     except (RuntimeError, TimeoutError, ValueError, OSError, SerialException) as error:
         raise SystemExit(str(error)) from None

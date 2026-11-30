@@ -13,11 +13,22 @@
 Feature calculation used about 8% of the 20 ms hop budget. That is a per-frame
 timing ratio. The link sweeps show where losses begin for the tested workloads.
 
+The [full native USB capture](../results/mission4_native_usb_capture.json)
+received 7,199 of 7,199 frames, reproduced the saved features exactly and
+wrote 4,608,000 bytes to flash with CRC `03d8b1c1`. An earlier physical power
+cut confirmed that PSRAM cleared and the flash dump still matched byte for
+byte. That run hit a serial write timeout when it reused the dump connection
+for the loss test. Mission 4 now reopens the connection and saves each
+completed checkpoint before proceeding. The separate-session sequence passed
+simulation. The board disconnected before the final hardware retry.
+
 The original starter DFT timing is in the [mission records](mission_records.md).
 A matched two-port starter DFT trial would require reflashing the original sketch.
 The revised sketch compiled with the Espressif Arduino 3.3.12 core using the
 16 MB flash, OPI PSRAM, custom partitions and hardware CDC settings. Hardware
 captures use the optimized firmware already installed on the board.
+The revised streaming logic also passed a desktop C++ simulation of an omitted
+first packet and a later gap with 300 samples per packet and a 320-sample hop.
 
 ## Python efficiency
 
