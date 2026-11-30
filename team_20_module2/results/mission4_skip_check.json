@@ -1,0 +1,46 @@
+{
+  "port": "COM3",
+  "baud": 2000000,
+  "skip": {
+    "packets_sent": 497,
+    "expected_samples": 159040,
+    "received_samples": 159040,
+    "received_bytes": 318080,
+    "audio_seconds": 10.0,
+    "host_send_seconds": 10.004458900017198,
+    "board_seconds": 9.985,
+    "host_speed": 0.9995543087275625,
+    "received_bytes_per_s": 31855.78367551327,
+    "expected_features": 499,
+    "received_features": 494,
+    "return_crc_errors": 0,
+    "board": {
+      "why": "end",
+      "frames_ok": 498,
+      "bad_crc": 0,
+      "bad_len": 0,
+      "seq_gaps": 3,
+      "dup": 0,
+      "samples": 159040,
+      "stored": 0,
+      "where": "none",
+      "store_full": 0,
+      "features": 494,
+      "max_us": 1812,
+      "avg_us": 1623,
+      "uart_errors": 0,
+      "ms": 9985
+    },
+    "clean": true,
+    "zero_loss": false,
+    "skip": [
+      10,
+      11,
+      200
+    ],
+    "alignment_ok": true,
+    "max_difference_db": 0.0,
+    "expected_missing_features": 5,
+    "observed_missing_features": 5
+  }
+}

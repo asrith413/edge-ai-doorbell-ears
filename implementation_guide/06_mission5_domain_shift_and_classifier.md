@@ -28,9 +28,9 @@ To determine the exact source of discrepancy, we evaluate the error at two disti
 ### A. Cause 1: Board C++ Math Accuracy (Difference B)
 We run NumPy's feature extractor on the **exact same quantised integer samples** transmitted to the board:
 - **Mean Absolute Difference**: **0.00002 dB**
-- **Worst Absolute Difference**: **0.00010 dB**
+- **Worst Absolute Difference**: **0.000134 dB** over the full retained int16 dataset
 
-> **Conclusion**: The ESP32-S3 radix-2 FFT and log-mel pipeline is numerically identical to Python NumPy. There is zero implementation error in the firmware.
+The ESP32-S3 FFT and log-mel pipeline stays within the 0.05 dB same-input tolerance.
 
 ### B. Cause 2: Quantisation Noise (Difference A)
 We compare original float32 laptop features against the board's features:
@@ -41,14 +41,14 @@ We compare original float32 laptop features against the board's features:
 
 ## 3. Comparison Across 4 Stream Configurations
 
-We benchmark 4 configurations across the entire 144-clip dataset:
+We benchmark four configurations across the 144 clips. In the 8 kHz experiment, the laptop reference uses filtered audio and the board capture uses unfiltered audio. Matching the exact unfiltered board input in NumPy isolates the much smaller computation error.
 
 | Configuration ID | Settings Description | Laptop vs Board Mean Error | Laptop vs Board Worst Error | Dominant Error Cause |
 |---|---|---|---|---|
-| `i16_16k_S1` | **16 kHz, int16, S=1.0, Filter ON** | **0.00 dB** | **0.15 dB** | Negligible 16-bit quantisation noise. |
-| `i8_16k_S1` | 16 kHz, int8, S=1.0, Filter ON | **1.48 dB** | **12.30 dB** | 8-bit quantisation noise floor across quiet bands. |
-| `i8_16k_S05` | 16 kHz, int8, S=0.5, Filter ON | **0.77 dB** | **6.82 dB** | Improved resolution, but slight peak speech compression. |
-| `i16_8k_nofilter` | 8 kHz, int16, S=1.0, Filter OFF | **3.12 dB** | **24.50 dB** | **Severe aliasing**: 6.4 kHz whine folded to 1594 Hz. |
+| `i16_16k_S1` | 16 kHz, int16, S=1.0, filter on | 0.0047 dB | 0.15 dB | 16-bit quantisation noise. |
+| `i8_16k_S1` | 16 kHz, int8, S=1.0, filter on | 1.48 dB | 19.13 dB | 8-bit quantisation noise in quiet bands. |
+| `i8_16k_S05` | 16 kHz, int8, S=0.5, filter on | 0.77 dB | 28.43 dB | Finer resolution on average, with occasional clipped peaks. |
+| `i16_8k_nofilter` | 8 kHz, int16, S=1.0, board filter off | 7.77 dB | 48.24 dB | Aliasing dominates. Same-input computation error is below 0.0001 dB. |
 
 ---
 
@@ -60,8 +60,8 @@ To prove whether these feature discrepancies affect actual machine learning accu
 1. **Feature Vector**: For each 1-second clip, compute the mean $\mu_m$ and standard deviation $\sigma_m$ across time for all 40 mel bands:
    $$\mathbf{x}_{\text{clip}} = [\mu_1, \dots, \mu_{40}, \sigma_1, \dots, \sigma_{40}] \in \mathbb{R}^{80}$$
 2. **Dataset Partition**:
-   - $2/3$ Training set (96 clips, 16 per class)
-   - $1/3$ Test set (48 clips, 8 per class)
+   - $2/3$ Training set (96 clips)
+   - $1/3$ Test set (48 clips)
    - Random seed fixed at $0$ for reproducibility.
 3. **Standardisation**: Compute global mean and standard deviation from the training set and normalize both training and test vectors:
    $$\mathbf{z} = \frac{\mathbf{x} - \boldsymbol{\mu}_{\text{train}}}{\boldsymbol{\sigma}_{\text{train}} + 10^{-6}}$$
@@ -77,7 +77,7 @@ To prove whether these feature discrepancies affect actual machine learning accu
 | **`i16_16k_S1` (Proposed)** | **75.00%** | **75.00%** | **0.00% change!** Perfect domain transfer. |
 | **`i8_16k_S1`** | 75.00% | **62.50%** | **-12.50% drop!** Hiss causes misclassification. |
 | **`i8_16k_S05`** | 75.00% | **72.92%** | **-2.08% drop.** Moderate degradation. |
-| **`i16_8k_nofilter`** | 64.58% | **64.58%** | **-10.42% drop.** Aliased whine corrupts centroids. |
+| **`i16_8k_nofilter`** | 56.25% | **10.42%** | 45.83 percentage-point drop with unfiltered board audio. |
 
 ---
 
@@ -86,5 +86,5 @@ To prove whether these feature discrepancies affect actual machine learning accu
 We recommend shipping **16 kHz, int16, Scale $S = 1.0$, Anti-alias Filter ON**:
 1. **Zero Downstream Accuracy Loss**: Accuracy matches laptop training features at **75.00%** with zero domain shift penalty.
 2. **Link Margin**: Generates 32 kB/s of raw audio. Over a 2 Mbaud UART bridge (186 kB/s usable), this provides a **$5.8\times$ throughput margin**.
-3. **Compute Headroom**: The optimized radix-2 FFT consumes only **1.62 ms per 20 ms hop (8.1% CPU utilization)**, leaving 91.9% of the dual-core 240 MHz CPU free for wake-word neural network inference.
+3. **Compute Headroom**: Feature extraction uses about **1.62 ms of each 20 ms hop**, or 8.1% of that frame budget.
 4. **Storage Feasibility**: The 4.608 MB recording fits comfortably within the 8 MB OPI PSRAM and survives in the 7.2 MB LittleFS flash partition with over 2.5 MB of spare capacity.

@@ -1,5 +1,11 @@
 # 04. Mission 3: Features on the Board (Log-Mel & Radix-2 Optimization)
 
+The matched 10-second FFT runs returned 499 of 499 frames on both links.
+UART on COM3 averaged 1.624 ms per frame with 17.10 ms median feature lag.
+Native USB on COM4 averaged 1.617 ms with 16.02 ms median lag. The original
+starter DFT timing is recorded below. A two-port starter DFT retest would
+require flashing the starter sketch.
+
 ## 1. Feature Extraction Mathematics
 
 The speech recognition pipeline uses log-mel filterbank energies. The board and laptop must match down to the exact floating-point rounding.

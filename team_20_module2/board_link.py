@@ -30,6 +30,7 @@ import struct
 import threading
 import time
 import zlib
+from contextlib import contextmanager, suppress
 
 import numpy as np
 import serial
@@ -38,6 +39,7 @@ import serial.tools.list_ports
 _UP = b"\xA5\x5A"      # laptop -> board
 _DOWN = b"\xB5\x5B"    # board -> laptop
 _FMT_BYTES = {"f32": 4, "i16": 2, "i8": 1}
+DEFAULT_BAUD = 921600
 
 
 def _kv(text: str) -> dict:
@@ -106,22 +108,30 @@ class Board:
         return _kv(rep)
 
     def dump(self, where: str) -> bytes:
-        rep = self.cmd(f"DUMP {where}")
-        if not rep.startswith("DATA"):
-            raise RuntimeError(rep)
-        n = int(rep.split()[1])
+        # The Windows driver starts with a small queue for bursts between reads.
+        set_buffer_size = getattr(self.ser, "set_buffer_size", None)
+        if set_buffer_size is not None:
+            set_buffer_size(rx_size=256 * 1024, tx_size=4096)
+
         old = self.ser.timeout
-        self.ser.timeout = max(old, 30)
+        extend_timeout = old is not None and old < 5
+        if extend_timeout:
+            self.ser.timeout = 5
         try:
+            rep = self.cmd(f"DUMP {where}")
+            if not rep.startswith("DATA"):
+                raise RuntimeError(rep)
+            n = int(rep.split()[1])
             buf = bytearray()
             while len(buf) < n:
-                part = self.ser.read(n - len(buf))
+                part = self.ser.read(min(16 * 1024, n - len(buf)))
                 if not part:
                     raise TimeoutError(f"got {len(buf)} of {n} bytes")
-                buf += part
+                buf.extend(part)
             return bytes(buf)
         finally:
-            self.ser.timeout = old
+            if extend_timeout:
+                self.ser.timeout = old
 
     def crc(self, where: str) -> dict:
         return _kv(self.cmd(f"CRC {where}"))
@@ -231,6 +241,59 @@ class Board:
             packets_sent=seq - len(skip), bytes_sent=len(payload), send_seconds=t_sent,
             audio_seconds=n_samples / fs, board=got["summary"], ready=ready,
         )
+
+
+def connect_board(port: str, baud: int = DEFAULT_BAUD) -> Board:
+    """Find the running firmware and switch to the requested baud."""
+    last_error = "no PONG reply"
+    for candidate in dict.fromkeys((DEFAULT_BAUD, baud, 2000000, 115200)):
+        b = None
+        connected = False
+        try:
+            b = Board(port, candidate, timeout=2)
+            # End any partial command left by a previous baud probe.
+            b.ser.write(b"\n")
+            time.sleep(0.05)
+            b.ser.reset_input_buffer()
+            if not b.ping():
+                continue
+            if candidate != baud:
+                b.set_baud(baud)
+            b.ser.timeout = 5
+            connected = True
+            return b
+        except (TimeoutError, RuntimeError, serial.SerialException) as error:
+            last_error = str(error)
+        finally:
+            if b is not None and not connected:
+                b.close()
+    raise RuntimeError(f"Could not connect to ESP32-S3 on {port}. {last_error}")
+
+
+def describe_port(port: str, transport: str) -> dict:
+    """Record the OS identification and catch a UART/native USB mix-up."""
+    match = next((p for p in serial.tools.list_ports.comports()
+                  if p.device.casefold() == port.casefold()), None)
+    if match is None:
+        return dict(description=None, usb_vid_pid=None)
+    if ((transport == "usb" and match.vid in (0x1A86, 0x10C4, 0x0403))
+            or (transport == "uart" and match.vid == 0x303A)):
+        raise RuntimeError(f"{port} is {match.description}. Select the {transport} port.")
+    vid_pid = f"{match.vid:04X}:{match.pid:04X}" if match.vid is not None and match.pid is not None else None
+    return dict(description=match.description, usb_vid_pid=vid_pid)
+
+
+@contextmanager
+def board_session(port: str, baud: int = DEFAULT_BAUD):
+    """Release the port and restore the firmware's normal baud on exit."""
+    b = connect_board(port, baud)
+    try:
+        yield b
+    finally:
+        if b.ser.baudrate != DEFAULT_BAUD:
+            with suppress(TimeoutError, RuntimeError, serial.SerialException):
+                b.set_baud(DEFAULT_BAUD)
+        b.close()
 
 
 def _main():

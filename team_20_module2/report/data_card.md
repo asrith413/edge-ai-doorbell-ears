@@ -11,7 +11,7 @@ streamed at speed = 1.0 on COM3 at 2,000,000 baud, stored in PSRAM and copied to
 LittleFS.
 **Contents:** `features` (7056 x 40 float32, dB), `label`, `clip_id`,
 `first_sample`; `features_all` / `first_sample_all` keep all 7199 raw frames
-for auditing. 1176 labelled frames per class.
+for auditing. The `class_summary` entry shows 1176 labelled frames per class.
 **Loss accounting:** 7200 packets, 2,304,000 samples, 7199/7199 feature frames,
 0 bad CRC, 0 sequence gaps, 0 UART errors, 0 store-full events. 143 frames that
 straddled a clip boundary were deliberately dropped so no frame has two labels.

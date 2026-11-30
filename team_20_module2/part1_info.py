@@ -55,7 +55,7 @@ def main():
     print(f"    LittleFS Space Used:     {info['fs_used']:,} bytes")
     print(f"    Current RAM Storage:     {info['stored']:,} bytes (where: {info['where']})")
     print("    ------------------------------------------------------------")
-    print("[✓] Checkpoint 1 verified: 8 MB PSRAM and 7.2 MB LittleFS active!\n")
+    print("[OK] Checkpoint 1 verified: 8 MB PSRAM and 7.2 MB LittleFS active!\n")
 
 
 if __name__ == "__main__":

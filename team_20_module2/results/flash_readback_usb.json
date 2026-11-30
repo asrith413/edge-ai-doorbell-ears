@@ -1,0 +1,18 @@
+{
+  "port": "COM4",
+  "power_cycle_confirmed": false,
+  "flash": {
+    "where": "flash",
+    "n": 4608000,
+    "crc": 64532929
+  },
+  "psram": {
+    "where": "psram",
+    "n": 0,
+    "crc": 0
+  },
+  "flash_dump_ok": true,
+  "dump_bytes": 4608000,
+  "dump_baud": 921600,
+  "dump_crc": "03d8b1c1"
+}

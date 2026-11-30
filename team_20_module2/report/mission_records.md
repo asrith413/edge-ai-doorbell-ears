@@ -12,13 +12,13 @@ A UART spends 10 bits per byte; USB CDC ignores baud. The starter frames carry 1
 16 kHz audio is 64000/32000/16000 B/s (f32/i16/i8); 8 kHz is 16000/8000 B/s (i16/i8). 115200 baud carries 11520 B/s, 921600 carries 92160, 2M carries 200000. USB CDC should ignore baud and be much faster.
 
 ### Method
-`mission1.py` streams 5 s of int16 at speed=0 on COM3 at each baud (with a warm-up run), sweeps samples_per_packet at 2M, and streams 1 s of every format at speed=1. `mission1_usb.py` repeats the throughput and real-time table on COM6 after the user reconnected the native USB cable.
+Measure UART with mission1.py and native USB with mission1_usb.py. Record board samples, CRCs, sequence gaps and board elapsed time for unlimited bursts, paced input and the real-time format matrix.
 
 ### Observations
-COM3: 10.87 / 90.10 / 188.56 kB/s. Packet sweep at 2M: sps=8 87.1 kB/s, sps=64 130.6 kB/s, sps=320 187.1 kB/s, sps=1024 189.9 kB/s. At 115200 only 8 kHz i8 fitted (1.01); at 921600 and 2M every format ran at ~1.00. COM6 native USB CDC: 115200 baud 445.3 kB/s, 921600 baud 452.7 kB/s, 2000000 baud 454.5 kB/s (baud ignored), and all five formats ran at ratio 1.00. Feature traffic back = 9050 B/s (40 mel, 50 frames/s) or 7300 B/s (13 MFCC, 100 frames/s).
+UART host send rates at 115200, 921600 and 2M: 10.87 / 90.10 / 188.56 kB/s. UART packet sweep: 8 samples: 87.1 kB/s, 64 samples: 130.6 kB/s, 320 samples: 187.1 kB/s, 1024 samples: 189.9 kB/s. Native USB (COM4) accepted 22,720/80,000, 23,360/80,000, 22,720/80,000 samples in the unlimited trials (115200, 921600, 2M nominal baud). 5/5 real-time formats passed. Best passing paced rate: 192.3 kB/s. Return traffic is 9,050 B/s for log-mel and 7,300 B/s for MFCC.
 
 ### Analysis
-The COM3 rates are ~93-99% of the theoretical UART limit, so the CH343 bridge is the bottleneck, not Python. Small packets waste the 13-byte header: 8 samples/packet carries only 16 useful bytes in a 29-byte frame. Native USB was ~2.4x faster than the best UART setting and carried even 16 kHz float32 comfortably; the two ports could only be tested one at a time because the user swapped cables.
+The UART line rate bounds throughput. Small packets share the link with the 13-byte header. Native USB throughput must be measured from the board counters and elapsed time because host writes can finish before all bytes reach the board.
 
 ### What we learnt
 Baud is real on the UART bridge and meaningless on native USB. Measure with enough bytes and discard the first run. Packet size matters almost as much as baud. A direct USB cable removes the bridge bottleneck.
@@ -41,7 +41,7 @@ The 6.4 kHz regulator whine should alias to 8000-6400 = ~1600 Hz at 8 kHz. int16
 `mission2.py` plots 48 kHz / 8 kHz spectra of a silence clip, computes SQNR for (16,1.0), (8,1.0), (8,0.5), (8,0.25), binary-searches the largest SRAM allocation, probes PSRAM, and runs SAVE/dump/reset on a 96 kB recording.
 
 ### Observations
-Whine 6405.8 Hz -> unfiltered 8 kHz alias 1594.2 Hz (predicted 1594.2); filtered peak 47.8 dB lower. SQNR word/silence: 79.65/72.29 dB (i16), 31.45/24.02 (i8 S=1), 37.44/30.07 (S=0.5), 14.70/36.07 (S=0.25, 2.77% clipped). Largest SRAM block 122880 B = 3.84 s i16; PSRAM accepted 7.5 MB and refused 9 MB (largest 8,257,524 B). SAVE wrote 96,000 B in 227 ms with matching CRC; after reset flash CRC matched and PSRAM was empty.
+Whine 6405.8 Hz folded to 1594.2 Hz at 8 kHz. Int16 word/silence SQNR: 79.65/72.29 dB. Int8 word/silence SQNR: 31.45/24.02 dB at S=1 and 37.44/30.07 dB at S=0.5. SRAM held 122,880 B; PSRAM accepted 7.5 MB and refused 9 MB. SAVE took 230.5 ms for 96,000 B and 29.6 s for the full recording. Flash size and CRC survived the power cycle.
 
 ### Analysis
 The alias is exactly the distance of the whine from 8 kHz, and the filter removes it before sampling, which no digital filter could do afterwards. int16 is comfortably enough; int8 S=0.5 is the best compromise, while S=0.25 ruins the word by clipping. SRAM cannot hold a 144-clip set, PSRAM can. Flash needs a custom partition because the default 16 MB scheme only offers 3.43 MB of SPIFFS.
@@ -64,16 +64,16 @@ The starter computes a 512-point DFT with 246k sinf/cosf calls per frame, which 
 FFT should be ~1000x faster with <0.05 dB output change. Compute should be far below the 20 ms budget, so the UART link should be the bottleneck at high speed.
 
 ### Method
-`mission3.py` plots log-mel for all six classes, streams 10 s at speed=1 on COM at 921600 and 2M, times speed=0 with features on/off, tests win400/hop160/13 MFCC, and compares board features with NumPy on the same int16 samples. The original features.h was compiled separately to measure the 'before' time.
+Use identical 10 s FFT workloads for UART and native USB. Record feature latency, compute time, counts and the error against NumPy on the same quantised input. Earlier runs also compared features on/off and 13 MFCCs at a 10 ms hop.
 
 ### Observations
-Before: 1,855,934 us/frame. After: 1632 us/frame (1137x). Board vs NumPy max 0.00010 dB. speed=1: 499/499 frames at both bauds, lag 22.6 ms (921600) and 17.2 ms (2M). speed=0 at 2M: 5.66x with features off, 5.68x on. 13 MFCC/10 ms: 1649 us, 7300 B/s versus 1624 us and 9050 B/s for 40 mel/20 ms.
+Original starter DFT: 1,855,934 us/frame. Original FFT: 1632 us/frame (1137x speedup). Matched 10 s FFT checks: UART COM3: 499 frames, 1.624 ms compute, 17.10 ms median lag; USB COM4: 499 frames, 1.617 ms compute, 16.02 ms median lag. The starter DFT timing comes from the original run. A matched two-port DFT retest was not performed. In the full saved capture the same-input error peaks at 0.000134 dB. MFCC at a 10 ms hop cost 1649 us and 7,300 B/s.
 
 ### Analysis
 1.62 ms is 8% of the 20 ms budget, so the board keeps up easily and the ~5.7x ceiling is set by the 186 kB/s link, not by compute. Returning 13 MFCCs at 100 frames/s actually uses fewer bytes/s (7300) than 40 mel values at 50 frames/s (9050), while compute barely changes.
 
 ### What we learnt
-Precomputed twiddles and in-place radix-2 are enough; ESP-DSP was not needed. Compare on the same quantised samples. Lag grew on the slower port even with identical compute, proving it was link queueing.
+Precomputed twiddles and an in-place radix-2 FFT fit the frame budget. Compare identical quantised samples and report compute separately from transport and buffering delay.
 
 ### LLM log
 Asked for FFT hints (twiddle table, radix-2), an estimate of 512-point FFT time, and whether ESP-DSP was needed; wrote and tested our own FFT, then measured before/after on the board.
@@ -90,13 +90,13 @@ Sequence numbers reveal missing packets, CRCs reveal damaged ones, and first_sam
 7200 packets, 2,304,000 samples, 7199 feature frames, 4,608,000 bytes. A skipped packet should reduce the board's sample count but must not shift later labels.
 
 ### Method
-`mission4.py` streams the concatenated 144 clips at speed=1 on COM3 with PSRAM storage, SAVEs and dumps flash, resets the board, builds the NPZ. `mission4_finish.py` repeats skip=(10,11,200) on COM6 and searches the fastest zero-loss speed there.
+Stream all clips at speed=1. Check PSRAM CRC, SAVE, physically disconnect power, reconnect and verify a byte-for-byte dump. Rebuild the NPZ, inject three known omissions and compare surviving timestamps and feature values. Sweep achieved rates on each physical link.
 
 ### Observations
-Full run: 7200 packets, 7199/7199 frames, lost 0, bad CRC 0, seq gaps 0, samples 2304000, UART errors 0, stored 4608000. SAVE n=4,608,000 CRC matched; after reset flash still matched and PSRAM was empty. Dataset: 7056 frames, 143 straddling frames dropped, 1176 per class. Skip test on COM6: 3 gaps, 2303040 samples, 7194 features, 0 misaligned indices. Fastest zero-loss on COM6: 4.0x; 8x and above produced CRC/gap losses on USB CDC.
+Full capture: 7,200 audio packets, 2,304,000 samples, 7,199/7,199 frames, zero CRC errors, gaps and UART errors. The full SAVE took 29.6 s. After power cycle PSRAM was empty and flash matched. Dataset: 7,056 retained and 143 straddling frames omitted. The 10 s repeat on COM3 detected three missing packets and 5 windows. Every surviving timestamp matched the baseline and the maximum feature delta was 0.00000 dB. UART 20 ms: 5.83x best observed board rate (6x requested; no loss boundary observed). UART 10 ms stress: 3.79x best observed board rate (4x requested; some faster trials lost data). Native USB 20 ms: 4.26x best observed board rate (5x requested; some faster trials lost data).
 
 ### Analysis
-A zero-loss run is possible at the memo settings. Dropping the 143 boundary-straddling frames gives each clip exactly 49 unambiguous frames. Deriving first_sample from seq * samples_per_packet and clearing the framer on a gap means a missing packet cannot silently relabel everything after it; the board's sample counter was short by exactly 960 samples after three skipped packets, and every remaining first_sample stayed a multiple of 320. At 8x on native USB, CDC buffering overflowed before compute did.
+Sequence numbers preserve absolute sample positions. The framer clears its window after a gap. A passing rate trial must match board counters and all expected timestamps. Compare achieved rates at a 20 ms hop and report the separate 10 ms stress results with their settings.
 
 ### What we learnt
 Count at every layer (laptop, wire, board). A CRC and a sequence number catch different failures. Flash persistence must be checked after a real reset. Sequence-derived indices are worth the small sketch change.
@@ -116,13 +116,13 @@ int16 quantisation, different float maths and aliasing can all move log-mel valu
 Board maths on the same samples should match NumPy to <0.05 dB. Original float32 vs board should differ mainly in quiet bands; accuracy should be similar because int16 noise is tiny. int8 and 8 kHz no-filter should be worse.
 
 ### Method
-`mission5.py` computes NumPy features from original float32 and from the same quantised samples, aligns them to the board frames by first_sample/hop, plots per-band-per-class heat maps, and trains/tests a nearest-centroid classifier on 2/3 vs 1/3 of the clips.
+Align by absolute sample index. Compare filtered float32 laptop input with the board output. Isolate quantisation and board math using the exact board input before and after quantisation. Train on 96 laptop clips and evaluate on the same 48 held-out clips for both feature sources.
 
 ### Observations
-i16_16k_S1: laptop vs board mean 0.00 dB, worst 0.15 dB; board vs quant mean 0.0000 dB; nearest centroid laptop 0.75 vs board 0.75; i8_16k_S1: laptop vs board mean 1.48 dB, worst 19.13 dB; board vs quant mean 0.0000 dB; nearest centroid laptop 0.75 vs board 0.625; i8_16k_S05: laptop vs board mean 0.77 dB, worst 28.43 dB; board vs quant mean 0.0000 dB; nearest centroid laptop 0.75 vs board 0.7291666666666666; i16_8k_nofilter: laptop vs board mean 0.00 dB, worst 0.10 dB; board vs quant mean 0.0000 dB; nearest centroid laptop 0.6458333333333334 vs board 0.6458333333333334. All four settings streamed 7199 frames with 0 lost on COM6 at 4x (i16 from the saved dataset).
+i16_16k_S1: mean/worst 0.005/0.15 dB; same-input max 0.000134 dB; accuracy laptop 75.00%, board 75.00%; i8_16k_S1: mean/worst 1.478/19.13 dB; same-input max 0.000103 dB; accuracy laptop 75.00%, board 62.50%; i8_16k_S05: mean/worst 0.770/28.43 dB; same-input max 0.000092 dB; accuracy laptop 75.00%, board 72.92%; i16_8k_nofilter: mean/worst 7.773/48.24 dB; same-input max 0.000072 dB; accuracy laptop 56.25%, board 10.42%.
 
 ### Analysis
-The board's FFT is numerically identical to NumPy on identical quantised samples (0.0000 dB). The remaining laptop-vs-board gap comes from input differences: int8 S=1 shifts features by 1.48 dB mean and drops accuracy from 0.750 to 0.625; S=0.5 reduces the shift to 0.77 dB and accuracy to 0.729; 8 kHz without the anti-alias filter adds strong aliasing and both accuracies fall to 0.646. For int16 the 0.15 dB worst case is quiet-band quantisation noise, not a firmware bug.
+The 16 kHz int16 baseline gives 75% accuracy on both feature sources. Smaller int8 scale improves average resolution but can clip peaks. At 8 kHz, the required filtered laptop reference gives 7.77 dB mean difference against the unfiltered board. The isolated aliasing error is 7.77 dB. Same-input error stays below 0.05 dB in every setting.
 
 ### What we learnt
 Separate maths error from input-data error before blaming the board. Heat maps show where dB differences hide. A classifier is the honest test of whether a difference matters.

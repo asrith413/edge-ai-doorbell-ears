@@ -13,5 +13,5 @@ Upload Speed: 921600
 Ports used: COM3 (CH343 USB-UART bridge, 115200/921600/2M baud) and COM6
   (native USB CDC, VID 303A:1001; baud setting ignored). The user reconnected the
   board on the native USB port after COM3 was unplugged, so the two ports were
-  measured separately. Full 144-clip capture was on COM3; skip/speed search and
-  the remaining mission 5 streams were on COM6.
+  measured separately. The full 144-clip capture was on COM3. Use the port and
+  transport recorded in each JSON result for the later verification runs.

@@ -50,7 +50,9 @@ USB CDC runs over Full-Speed USB (12 Mbps physical signaling). It does not use s
 ### A. Throughput vs Baud Rate (`speed=0`, `feat=False`, `store="none"`)
 Measured by streaming 5 seconds of 16 kHz `int16` audio as fast as possible (`speed=0`) after a warm-up burst:
 
-| Port | Configured Baud | Measured Throughput | Theoretical Limit | Channel Efficiency |
+The initial table records host send timing.
+
+| Port | Configured Baud | Host Send Rate | Theoretical Limit | Channel Efficiency |
 |---|---|---|---|---|
 | **COM3 (UART Bridge)** | 115,200 | **11.35 kB/s** | 11.25 kB/s | ~98.7% |
 | **COM3 (UART Bridge)** | 921,600 | **89.64 kB/s** | 90.00 kB/s | ~97.3% |
@@ -61,7 +63,13 @@ Measured by streaming 5 seconds of 16 kHz `int16` audio as fast as possible (`sp
 
 #### Key Insights:
 1. On the UART bridge, throughput scales strictly linearly with baud rate.
-2. On Native USB CDC, throughput is ~2.4x higher than the fastest UART setting (2 Mbaud) and is completely unaffected by the baud setting.
+2. Native USB CDC ignores the nominal baud. Host send timing alone overstates how much the board accepts in an unlimited burst.
+
+In the follow-up on COM4, the board accepted all 80,000 samples at 6x pacing
+with feature extraction off, or 192.3 kB/s. At 8x it accepted 71,680 of 80,000
+samples. The unlimited bursts lost samples at each nominal baud, and all five
+formats passed at 1x. The full board counters are in
+[`mission1_usb_delivery.json`](../team_20_module2/results/mission1_usb_delivery.json).
 
 ---
 

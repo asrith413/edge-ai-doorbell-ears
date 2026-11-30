@@ -1,14 +1,12 @@
 """Mission 5 -- laptop vs board (domain shift).
 
-Run with --offline to use the saved i16 dataset only.  Without the flag the
-script also streams the i8 and 8 kHz settings from the board (needs COM3).
+Use --offline to reproduce every comparison from the committed board captures.
 """
 from __future__ import annotations
 
 import argparse
 import json
-import os
-import sys
+from pathlib import Path
 
 import numpy as np
 import matplotlib
@@ -16,10 +14,11 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 import doorbell as D
-from team_audio import get_clip
+from board_link import board_session
+from stream_checks import stream_evidence
 
-ROOT = D.__file__.rsplit("\\", 1)[0] + "\\"
-RESULTS, FIGURES = ROOT + "results\\", ROOT + "figures\\"
+ROOT = Path(__file__).resolve().parent
+RESULTS = ROOT / "results"
 
 SETTINGS = {
     "i16_16k_S1": dict(bits=16, S=1.0, fs=16000, antialias=True, win=480, hop=320,
@@ -33,43 +32,35 @@ SETTINGS = {
 }
 
 
-def stream_setting(name, cfg):
-    from board_link import Board
-    payload_path = RESULTS + f"board_{name}.npz"
-    if os.path.exists(payload_path):
-        d = np.load(payload_path)
-        return d["features"], d["first_sample"]
+def stream_setting(name, cfg, port, baud):
+    payload_path = RESULTS / f"board_{name}.npz"
     x = D.all_clips(fs=cfg["fs"], antialias=cfg["antialias"])
     q = D.quantise(x, cfg["bits"], cfg["S"])
     payload = D.pack(q, cfg["bits"])
-    b = Board("COM3", 921600)
-    b.ping()
-    try:
+    with board_session(port, baud) as b:
         r = b.stream(payload, fs=cfg["fs"], fmt=D.fmt_for(cfg["bits"]), scale=cfg["S"],
                      win=cfg["win"], hop=cfg["hop"], nfft=cfg["nfft"], mels=cfg["mels"],
-                     mfcc=cfg["mfcc"], feat=True, store="none", speed=4.0,
+                     mfcc=cfg["mfcc"], feat=True, store="none", speed=1.0,
                      samples_per_packet=max(64, cfg["fs"] // 50))
-        f, first = r["features"], r["first_sample"]
-        np.savez_compressed(payload_path, features=f, first_sample=first,
-                            lost=r["lost_features"], board=json.dumps(r["board"], default=str))
-        print(f"  streamed {name}: {len(f)} frames, lost {r['lost_features']}, "
-              f"avg {r['board']['avg_us']} us")
-        return f, first
-    finally:
-        try:
-            b.set_baud(921600)
-        except Exception:
-            pass
-        b.close()
+    if not stream_evidence(r, len(x), cfg["bits"] // 8)["zero_loss"]:
+        raise RuntimeError(f"Incomplete board capture for {name}")
+    f, first = r["features"], r["first_sample"]
+    np.savez_compressed(payload_path, features=f, first_sample=first,
+                        lost=r["lost_features"], board=json.dumps(r["board"]))
+    return f, first
 
 
-def board_features(name, cfg, offline):
+def board_features(name, cfg, offline, port, baud):
     if cfg.get("from_dataset"):
-        d = np.load(ROOT + "team_20_features_i16_16k.npz")
-        return d["features_all"], d["first_sample_all"]
+        with np.load(ROOT / "team_20_features_i16_16k.npz", allow_pickle=False) as data:
+            return data["features_all"], data["first_sample_all"]
+    path = RESULTS / f"board_{name}.npz"
+    if path.is_file():
+        with np.load(path, allow_pickle=False) as data:
+            return data["features"], data["first_sample"]
     if offline:
-        return None, None
-    return stream_setting(name, cfg)
+        raise RuntimeError(f"Missing board capture for {name}: {path}")
+    return stream_setting(name, cfg, port, baud)
 
 
 def per_class_matrix(diff, labels):
@@ -80,22 +71,24 @@ def per_class_matrix(diff, labels):
     return out
 
 
-def draw_heat(name, mat, title):
+def draw_heat(figures, name, mat, title):
     fig, ax = plt.subplots(figsize=(9, 3.2))
     im = ax.imshow(mat, aspect="auto", cmap="inferno")
     ax.set_yticks(range(len(D.CLASSES))); ax.set_yticklabels(D.CLASSES)
     ax.set_xlabel("mel band"); ax.set_title(title)
     fig.colorbar(im, ax=ax, label="mean |dB difference|")
-    fig.tight_layout(); fig.savefig(FIGURES + f"m5_heat_{name}.png", dpi=150); plt.close(fig)
+    fig.tight_layout()
+    fig.savefig(figures / f"m5_heat_{name}.png", dpi=150)
+    plt.close(fig)
 
 
-def nearest_centroid(laptop, board, labels, seed=0):
+def nearest_centroid(laptop, board, clip_ids, seed=0):
     """Per-clip (mean,std) -> 80-d vector; 2/3 train, 1/3 test."""
-    nclip = len(labels)
+    nclip = len(D.CLIPS)
     def clip_vectors(F):
         out = np.zeros((nclip, 2 * F.shape[1]), dtype=np.float32)
         for c in range(nclip):
-            m = labels == c
+            m = clip_ids == c
             v = F[m]
             out[c, :F.shape[1]] = v.mean(axis=0)
             out[c, F.shape[1]:] = v.std(axis=0) + 1e-6
@@ -111,105 +104,100 @@ def nearest_centroid(laptop, board, labels, seed=0):
     cent = np.array([Zl[tr][D.CLIP_LABELS[tr] == lab].mean(axis=0) for lab in D.CLASSES])
     def acc(Z):
         d = ((Z[te, None, :] - cent[None, :, :]) ** 2).sum(axis=2)
-        return float(np.mean(D.CLASSES[np.argmin(d, axis=1)] == D.CLIP_LABELS[te]))
+        return float(np.mean(np.asarray(D.CLASSES)[np.argmin(d, axis=1)] == D.CLIP_LABELS[te]))
     return acc(Zl), acc(Zb)
 
 
+
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--offline", action="store_true")
-    args = ap.parse_args()
-    out = {"settings": {}, "offline": args.offline}
-    accs = []
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--offline", action="store_true", help="Require saved board captures")
+    parser.add_argument("--port", default="COM3")
+    parser.add_argument("--baud", type=int, default=2000000)
+    parser.add_argument("--output-dir", type=Path, default=ROOT)
+    args = parser.parse_args()
+    figures, results = args.output_dir / "figures", args.output_dir / "results"
+    figures.mkdir(parents=True, exist_ok=True)
+    results.mkdir(parents=True, exist_ok=True)
+    out = {"settings": {}}
+    accuracy_rows = []
 
     for name, cfg in SETTINGS.items():
-        print("setting", name)
-        fboard, first = board_features(name, cfg, args.offline)
-        if fboard is None:
-            out["settings"][name] = {"status": "needs board (ESP disconnected)"}
-            print("  skipped: needs board")
-            continue
+        print(f"Setting {name}")
+        board, first = board_features(name, cfg, args.offline, args.port, args.baud)
+        fs, win, hop = (cfg[key] for key in ("fs", "win", "hop"))
+        recipe = (fs, win, hop, cfg["nfft"], cfg["mels"])
+        audio = D.all_clips(fs=fs, antialias=cfg["antialias"])
+        filtered = audio if cfg["antialias"] else D.all_clips(fs=fs, antialias=True)
+        quantised = D.quantise(audio, cfg["bits"], cfg["S"])
 
-        x = D.all_clips(fs=cfg["fs"], antialias=cfg["antialias"])
-        q = D.quantise(x, cfg["bits"], cfg["S"])
-        f_laptop = D.features(x, cfg["fs"], cfg["win"], cfg["hop"], cfg["nfft"], cfg["mels"])
-        f_quant = D.features(D.dequantise(q, cfg["bits"], cfg["S"]), cfg["fs"],
-                             cfg["win"], cfg["hop"], cfg["nfft"], cfg["mels"])
-        keep, cid, labels = D.label_frames(first, win=cfg["win"], clip_len=cfg["fs"])
-        cid, labels = cid[keep], labels[keep]
-        idx = (first[keep] // cfg["hop"]).astype(int)
-        fl, fq, fb = f_laptop[idx], f_quant[idx], fboard[keep]
-        n = min(len(fl), len(fb))
-        fl, fq, fb, cid, labels = fl[:n], fq[:n], fb[:n], cid[:n], labels[:n]
+        laptop = D.features(filtered, *recipe)
+        expected_first = np.arange(0, len(audio) - win + 1, hop)
+        if board.shape != laptop.shape or not np.array_equal(first, expected_first):
+            raise RuntimeError(f"Incomplete or misaligned capture for {name}")
+        if not np.isfinite(board).all():
+            raise RuntimeError(f"Non-finite features in {name}")
 
-        dl = np.abs(fl - fb)
-        dq = np.abs(fq - fb)
-        dquant = np.abs(fl - fq)
-        cls_idx = np.array([D.CLASSES.index(l) for l in labels])
-        res = dict(
-            frames=n, per_clip=int(len(np.unique(cid))),
-            laptop_vs_board=dict(mean=float(dl.mean()), worst=float(dl.max()),
-                                 per_band_mean=dl.mean(axis=0).tolist(),
-                                 per_band_worst=dl.max(axis=0).tolist()),
-            board_vs_quant=dict(mean=float(dq.mean()), worst=float(dq.max()),
-                                per_band_mean=dq.mean(axis=0).tolist()),
-            laptop_vs_quant=dict(mean=float(dquant.mean()), worst=float(dquant.max())),
+        keep, clip_ids, labels = D.label_frames(first, win=win, clip_len=fs)
+        clip_ids, labels = clip_ids[keep], labels[keep]
+        laptop, board = laptop[keep], board[keep]
+        same_input = D.features(D.dequantise(quantised, cfg["bits"], cfg["S"]), *recipe)[keep]
+        unquantised_input = laptop if cfg["antialias"] else D.features(audio, *recipe)[keep]
+        total = np.abs(laptop - board)
+        compute = np.abs(same_input - board)
+        quantisation = np.abs(unquantised_input - same_input)
+        if compute.max() > 0.05:
+            raise RuntimeError(f"{name} exceeds the 0.05 dB same-input tolerance")
+
+        laptop_acc, board_acc = nearest_centroid(laptop, board, clip_ids)
+        accuracy_rows.append((name, laptop_acc, board_acc))
+        result = dict(
+            frames=len(board), clips=int(len(np.unique(clip_ids))),
+            laptop_antialias=True, board_antialias=cfg["antialias"],
+            laptop_vs_board=dict(mean=float(total.mean()), worst=float(total.max()),
+                                 per_band_mean=total.mean(axis=0).tolist(),
+                                 per_band_worst=total.max(axis=0).tolist()),
+            board_vs_quant=dict(mean=float(compute.mean()), worst=float(compute.max()),
+                                per_band_mean=compute.mean(axis=0).tolist()),
+            quantisation_only=dict(mean=float(quantisation.mean()), worst=float(quantisation.max())),
+            laptop_vs_board_per_class={
+                label: dict(mean=float(total[labels == label].mean()),
+                            worst=float(total[labels == label].max())) for label in D.CLASSES
+            },
+            nearest_centroid=dict(laptop=laptop_acc, board=board_acc),
         )
-        lb = np.array([D.CLASSES.index(l) for l in labels])
-        res["laptop_vs_board_per_class"] = {
-            lab: dict(mean=float(dl[lb == i].mean()), worst=float(dl[lb == i].max()))
-            for i, lab in enumerate(D.CLASSES)}
-        res["clip_mean_std"] = {}
+        if not cfg["antialias"]:
+            aliasing = np.abs(laptop - unquantised_input)
+            result["aliasing_only"] = dict(mean=float(aliasing.mean()), worst=float(aliasing.max()))
+            draw_heat(figures, name + "_aliasing", per_class_matrix(aliasing, labels),
+                      "8 kHz: filtered versus unfiltered laptop audio")
+        out["settings"][name] = result
+        print(f"  Mean difference {total.mean():.4f} dB | max {total.max():.2f} dB | "
+              f"same-input max {compute.max():.6f} dB")
+        print(f"  Classifier: laptop {laptop_acc:.2%}, board {board_acc:.2%}")
 
-        # nearest centroid using clean frames, per clip (144 clips)
-        nclip = len(D.CLIPS)
-        def clip_vectors(F):
-            o = np.zeros((nclip, 2 * F.shape[1]), dtype=np.float32)
-            for c in range(nclip):
-                m = cid == c
-                o[c, :F.shape[1]] = F[m].mean(axis=0)
-                o[c, F.shape[1]:] = F[m].std(axis=0) + 1e-6
-            return o
-        Xl, Xb = clip_vectors(fl), clip_vectors(fb)
-        rng = np.random.default_rng(0)
-        perm = rng.permutation(nclip); cut = int(2 * nclip / 3)
-        tr, te = perm[:cut], perm[cut:]
-        mu, sd = Xl[tr].mean(axis=0), Xl[tr].std(axis=0) + 1e-6
-        Zl, Zb = (Xl - mu) / sd, (Xb - mu) / sd
-        cent = np.array([Zl[tr][D.CLIP_LABELS[tr] == lab].mean(axis=0) for lab in D.CLASSES])
-        def acc(Z):
-            dd = ((Z[te, None, :] - cent[None, :, :]) ** 2).sum(axis=2)
-            return float(np.mean(np.asarray(D.CLASSES)[np.argmin(dd, axis=1)] == D.CLIP_LABELS[te]))
-        res["nearest_centroid"] = dict(laptop=acc(Zl), board=acc(Zb))
-        accs.append((name, res["nearest_centroid"]["laptop"], res["nearest_centroid"]["board"]))
-        out["settings"][name] = res
+        draw_heat(figures, name + "_laptop", per_class_matrix(total, labels),
+                  f"{name}: filtered laptop float32 versus board")
+        draw_heat(figures, name + "_quant", per_class_matrix(compute, labels),
+                  f"{name}: NumPy versus board on the same quantised samples")
 
-        print(f"  laptop vs board: mean {res['laptop_vs_board']['mean']:.2f} dB, "
-              f"worst {res['laptop_vs_board']['worst']:.2f} dB; "
-              f"board vs quant {res['board_vs_quant']['mean']:.4f} dB")
-        print(f"  nearest centroid: laptop {res['nearest_centroid']['laptop']:.3f}, "
-              f"board {res['nearest_centroid']['board']:.3f}")
-
-        draw_heat(name + "_laptop", per_class_matrix(dl, labels),
-                  f"{name}: laptop float32 vs board")
-        draw_heat(name + "_quant", per_class_matrix(dq, labels),
-                  f"{name}: board vs NumPy on the same quantised samples")
-
-    # accuracy summary
-    if accs:
-        fig, ax = plt.subplots(figsize=(7.5, 4))
-        x = np.arange(len(accs))
-        ax.bar(x - 0.2, [a[1] for a in accs], 0.4, label="laptop features")
-        ax.bar(x + 0.2, [a[2] for a in accs], 0.4, label="board features")
-        ax.set_xticks(x); ax.set_xticklabels([a[0] for a in accs], rotation=20, ha="right", fontsize=8)
-        ax.set_ylabel("accuracy"); ax.set_ylim(0, 1.05); ax.legend(); ax.grid(axis="y", alpha=0.3)
-        ax.set_title("Mission 5: nearest-centroid accuracy, train on laptop / test on laptop vs board")
-        fig.tight_layout(); fig.savefig(FIGURES + "m5_accuracy.png", dpi=150); plt.close(fig)
-
-    with open(RESULTS + "mission5.json", "w") as f:
-        json.dump(out, f, indent=2)
-    print("wrote results/mission5.json")
+    fig, ax = plt.subplots(figsize=(9, 4))
+    positions = np.arange(len(accuracy_rows))
+    ax.bar(positions - 0.19, [r[1] for r in accuracy_rows], width=0.38, label="Laptop features")
+    ax.bar(positions + 0.19, [r[2] for r in accuracy_rows], width=0.38, label="Board features")
+    ax.set_xticks(positions, [r[0] for r in accuracy_rows], rotation=15, ha="right")
+    ax.set_ylim(0, 1)
+    ax.set_ylabel("Held-out clip accuracy")
+    ax.set_title("Mission 5: nearest-centroid classifier on filtered laptop references")
+    ax.legend()
+    fig.tight_layout()
+    fig.savefig(figures / "m5_accuracy.png", dpi=150)
+    plt.close(fig)
+    (results / "mission5.json").write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (OSError, RuntimeError, TimeoutError, ValueError) as error:
+        raise SystemExit(str(error)) from None

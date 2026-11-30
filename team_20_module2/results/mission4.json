@@ -195,6 +195,7 @@
   "fastest_zero_loss_921600": null,
   "fastest_zero_loss_2000000": null,
   "fastest_zero_loss_COM6": 4.0,
-  "fastest_zero_loss_note": "COM3 CH343 was unplugged when the native USB port was reconnected; COM3 throughput measured in mission1.json implies ~5.8x real time, but the zero-loss search on COM3 was not repeated.",
-  "fastest_zero_loss_COM3": 16.0
+  "fastest_zero_loss_note": "Legacy entries use requested pacing. The COM3 host timing saturated near 2.82x. For achieved board rates see mission4_uart_sweep.json and mission4_usb_sweep.json.",
+  "legacy_com3_highest_requested_speed_without_loss": 16.0,
+  "legacy_com3_best_host_speed_without_loss": 2.8235916504401564
 }

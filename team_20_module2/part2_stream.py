@@ -12,39 +12,28 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import sys
 import time
 import zlib
 
 import numpy as np
 
 import doorbell as D
-from board_link import Board
+from board_link import board_session
+from dataset import build_dataset
+from stream_checks import stream_evidence
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 CACHE_FILE = os.path.join(ROOT, "demo_stream_cache.json")
 
 
-def connect(port: str = "COM3") -> Board:
-    for baud in (921600, 2000000, 115200):
-        try:
-            b = Board(port, baud)
-            if b.ping():
-                if baud != 921600:
-                    b.set_baud(921600)
-                return b
-            b.close()
-        except Exception:
-            pass
-    raise TimeoutError(f"Could not connect to ESP32-S3 on port '{port}'.")
-
-
 def main():
     parser = argparse.ArgumentParser(description="Part 2: Streaming & On-Board Features")
     parser.add_argument("--port", default="COM3", help="Serial port (default: COM3)")
-    parser.add_argument("--speed", type=float, default=4.0, help="Stream speed multiplier (default: 4.0x)")
+    parser.add_argument("--speed", type=float, default=1.0, help="Stream speed multiplier (default: 1.0x)")
     parser.add_argument("--baud", type=int, default=2000000, help="UART baud rate (default: 2,000,000)")
     args = parser.parse_args()
+    if not args.speed > 0 or not np.isfinite(args.speed):
+        parser.error("--speed must be a finite positive number")
 
     print("\n" + "=" * 72)
     print(f"  PART 2: AUDIO STREAMING ({args.speed:.1f}x) & ON-BOARD FEATURE EXTRACTION")
@@ -65,25 +54,20 @@ def main():
     print(f"    - UART Link Speed:       {args.baud:,} baud")
 
     print(f"\nConnecting to ESP32-S3 on {args.port}...")
-    b = connect(args.port)
-    b.set_baud(args.baud)
-    time.sleep(0.2)
-
     print("\n[+] Streaming audio in progress... (please observe board)")
     t0 = time.perf_counter()
-    r = b.stream(payload, fs=16000, fmt="i16", scale=1.0, win=480, hop=320, nfft=512,
-                 mels=40, mfcc=0, feat=True, store="psram", max_bytes=len(payload),
-                 speed=args.speed, samples_per_packet=320)
+    with board_session(args.port, args.baud) as b:
+        r = b.stream(payload, fs=16000, fmt="i16", scale=1.0, win=480, hop=320, nfft=512,
+                     mels=40, mfcc=0, feat=True, store="psram", max_bytes=len(payload),
+                     speed=args.speed, samples_per_packet=320)
     wall_sec = time.perf_counter() - t0
 
-    # Reset baud to default before closing
-    try:
-        b.set_baud(921600)
-    except Exception:
-        pass
-    b.close()
+    evidence = stream_evidence(r, len(x), 2)
+    if not evidence["zero_loss"] or r["board"]["stored"] != len(payload):
+        raise RuntimeError(f"Stream failed loss accounting: {evidence}")
+    build_dataset(r["features"], r["first_sample"])
 
-    print(f"[✓] Streaming completed in {wall_sec:.2f} seconds ({r['audio_seconds'] / wall_sec:.2f}x speedup).")
+    print(f"[OK] Streaming completed in {wall_sec:.2f} seconds ({r['audio_seconds'] / wall_sec:.2f}x speedup).")
 
     # -------------------------------------------------------------------------
     # CHECKPOINT 3: Board Summary Metrics
@@ -91,7 +75,7 @@ def main():
     bd = r["board"]
     print("\n[+] CHECKPOINT 3: Board Execution Summary (Reported by Hardware):")
     print("    ------------------------------------------------------------")
-    print(f"    Packets Received (OK):   {bd['frames_ok']} / 7,200")
+    print(f"    Audio Packets Received:  {bd['frames_ok'] - 1:,} / {r['packets_sent']:,}")
     print(f"    Damaged Packets (bad_crc): {bd['bad_crc']}")
     print(f"    Missing Packets (seq_gaps):{bd['seq_gaps']}")
     print(f"    Audio Samples Processed: {bd['samples']:,} / 2,304,000")
@@ -103,9 +87,9 @@ def main():
     print(f"    Hardware UART Errors:    {bd['uart_errors']}")
     print(f"    Stream Exit Reason:      '{bd['why']}'")
     print("    ------------------------------------------------------------")
-    print(f"[✓] Checkpoints 2 & 3 verified: 100% packets received, 1,623 us compute time!\n")
+    print(f"[OK] Checkpoints 2 & 3 verified: all packets received, {bd['avg_us']:,} us/frame.\n")
 
-    # Save summary to local cache for parts 3 and 4
+    # Save the measured counters for Part 4.
     cache = {
         "sent_crc": f"{sent_crc:08x}",
         "payload_len": len(payload),
@@ -113,6 +97,7 @@ def main():
         "expected_features": r["expected_features"],
         "received_features": len(r["features"]),
         "lost_features": r["lost_features"],
+        "return_crc_errors": r["bad_crc_back"],
         "board": bd
     }
     with open(CACHE_FILE, "w") as f:
@@ -120,4 +105,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (OSError, RuntimeError, TimeoutError, ValueError) as error:
+        raise SystemExit(str(error)) from None

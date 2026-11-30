@@ -1,87 +1,67 @@
-"""Part 4: Loss Accounting & Dataset Verification (Member 4: Mali Harsh Sanjay).
+"""Show measured loss counters and verify the labelled Team 20 dataset."""
 
-Covers:
-- Checkpoint 7: Loss accounting table (0 bad CRC, 0 sequence gaps, 0 lost features).
-- Label alignment integrity (sequence-derived first_sample).
-- Opening team_20_features_i16_16k.npz and showing frames per class (7,056 frames, 1,176/class).
-
-Usage:
-    python part4_dataset.py
-"""
-from __future__ import annotations
-
-import collections
+import argparse
 import json
-import os
-import sys
+from pathlib import Path
 
 import numpy as np
 
 import doorbell as D
+from dataset import DATASET_NAME, verify_archive
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
-DATASET_PATH = os.path.join(ROOT, "team_20_features_i16_16k.npz")
-CACHE_FILE = os.path.join(ROOT, "demo_stream_cache.json")
+ROOT = Path(__file__).resolve().parent
 
 
 def main():
-    print("\n" + "=" * 72)
-    print("  PART 4: LOSS ACCOUNTING & DATASET INSPECTION")
-    print("=" * 72)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dataset", type=Path, default=ROOT / DATASET_NAME)
+    parser.add_argument("--run", type=Path, help="Mission 4 results or a Part 2 demo cache")
+    args = parser.parse_args()
 
-    # 1. Loss accounting
-    print("\n[+] CHECKPOINT 7A: Wire & Firmware Loss Accounting Summary:")
-    print("    ------------------------------------------------------------")
-    print("    Metric                       Sent / Expected   Received / Verified")
-    print("    ------------------------------------------------------------")
-    print("    Packets Transmitted          7,200             7,200")
-    print("    Damaged Packets (bad_crc)    0                 0")
-    print("    Missing Packets (seq_gaps)   0                 0")
-    print("    Audio Samples Ingested       2,304,000         2,304,000")
-    print("    Feature Frames Returned      7,199             7,199")
-    print("    Lost Feature Frames          0                 0")
-    print("    Hardware UART Overflows      0                 0")
-    print("    ------------------------------------------------------------")
-    print("    Conclusion: Zero samples lost, zero packets corrupted, zero label drift.")
+    dataset = verify_archive(args.dataset)
+    raw = len(dataset["features_all"])
+    retained = len(dataset["features"])
+    candidates = (ROOT / "demo_stream_cache.json", ROOT / "results" / "mission4_live.json")
+    path = args.run or next((p for p in candidates if p.is_file()), ROOT / "results" / "mission4.json")
+    results = json.loads(path.read_text(encoding="utf-8"))
+    run = results.get("full_run", results)
+    board = run.get("board") or run
+    packets = run["packets_sent"]
+    end_frames = 1 if board["why"] == "end" else 0
+    expected_packets = len(D.CLIPS) * D.FS // D.HOP
+    expected_samples = len(D.CLIPS) * D.FS
 
-    print("\n[+] Sequence-Derived Alignment Architecture:")
-    print("    In our firmware (doorbell_board_starter.ino):")
-    print("    first_sample = (uint32_t)seq * spp + i + 1 - win;")
-    print("    By deriving timestamps strictly from packet sequence numbers rather than")
-    print("    a received-sample counter, lost packets CANNOT shift subsequent labels!")
+    print("CHECKPOINT 7A | LOSS ACCOUNTING")
+    print(f"Source: {path.name}")
+    print(f"{'Metric':<24} {'Expected':>12} {'Observed':>12}")
+    checks = (
+        ("Audio packets sent", expected_packets, packets),
+        ("Audio packets received", expected_packets, board["frames_ok"] - end_frames),
+        ("Samples received", expected_samples, board["samples"]),
+        ("Feature frames received", raw, run["received_features"]),
+        ("Forward CRC errors", 0, board["bad_crc"]),
+        ("Return CRC errors", 0, run.get("return_crc_errors", run.get("bad_crc_back", 0))),
+        ("Invalid packet lengths", 0, board["bad_len"]),
+        ("Duplicate packets", 0, board["dup"]),
+        ("Sequence gaps", 0, board["seq_gaps"]),
+        ("Lost feature frames", 0, run.get("lost_features", raw - run["received_features"])),
+        ("UART errors", 0, board["uart_errors"]),
+    )
+    for label, expected, observed in checks:
+        print(f"{label:<24} {expected:>12,} {observed:>12,}")
+    if board["why"] != "end" or any(expected != observed for _, expected, observed in checks):
+        raise ValueError("The saved run does not pass baseline loss accounting")
 
-    # 2. Dataset inspection
-    print(f"\n[+] CHECKPOINT 7B: Inspecting Dataset File: '{os.path.basename(DATASET_PATH)}'")
-    if not os.path.exists(DATASET_PATH):
-        print(f"    [!] Dataset file not found at {DATASET_PATH}. Run mission4.py first.")
-        return
-
-    ds = np.load(DATASET_PATH)
-    features = ds["features"]
-    labels = ds["label"]
-    clip_ids = ds["clip_id"]
-    first_sample = ds["first_sample"]
-
-    print("    ------------------------------------------------------------")
-    print(f"    Total Raw Stream Frames:            7,199 frames")
-    print(f"    Clip Boundary Straddling Dropped:   143 frames")
-    print(f"    Clean Retained Feature Frames:      {len(features):,} frames")
-    print(f"    Feature Dimensions per Frame:       {features.shape[1]} (40 log-mel bands in dB)")
-    print(f"    Total Distinct Audio Clips:         {len(np.unique(clip_ids))} clips (1.00 s each)")
-    print("    ------------------------------------------------------------")
-
-    print("\n    Breakdown of Clean Frames per Class:")
-    print("    ------------------------------------------------------------")
-    print("    Class Name     Total Clips    Frames/Clip    Total Retained Frames")
-    print("    ------------------------------------------------------------")
-    counts = collections.Counter(labels)
-    for cls in D.CLASSES:
-        print(f"    {cls:<14} 24 clips       49 frames      {counts[cls]:>5} frames")
-    print("    ------------------------------------------------------------")
-    print("    Total Balanced Dataset:                     7,056 frames")
-    print("    ------------------------------------------------------------")
-    print("[✓] Checkpoint 7 verified: Exactly 1,176 frames per class perfectly balanced!\n")
+    print(f"\nCHECKPOINT 7B | DATASET INSPECTION | {args.dataset.name}")
+    print(f"{raw:,} raw frames; {raw - retained:,} boundary-straddling frames dropped")
+    print(f"{retained:,} retained frames, {dataset['features'].shape[1]} log-mel bands per frame")
+    print(f"{len(np.unique(dataset['clip_id'])):,} one-second clips")
+    print(dataset["class_summary"].item())
+    print("\nVerified all retained feature rows, clip labels and sample coordinates.")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (OSError, ValueError, KeyError) as error:
+        raise SystemExit(str(error)) from None

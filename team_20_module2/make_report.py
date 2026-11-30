@@ -19,13 +19,76 @@ os.makedirs(OUT, exist_ok=True)
 
 
 def load(name):
-    with open(os.path.join(RES, name)) as f:
+    with open(os.path.join(RES, name), encoding="utf-8") as f:
         return json.load(f)
+
+
+def optional(name):
+    return load(name) if os.path.isfile(os.path.join(RES, name)) else None
 
 
 m1, m2, m3, m4, m5 = (load(f"mission{i}.json") for i in range(1, 6))
 if "usb" not in m1 and os.path.exists(os.path.join(RES, "mission1_usb.json")):
     m1["usb"] = load("mission1_usb.json")
+usb_delivery = optional("mission1_usb_delivery.json")
+uart_sweep = optional("mission4_uart_sweep.json")
+uart_stress = optional("mission4_uart_sweep_hop160.json")
+usb_sweep = optional("mission4_usb_sweep.json")
+skip_check = optional("mission4_skip_check.json")
+comparison_8k = m5["settings"]["i16_8k_nofilter"]
+baseline_16k = m5["settings"]["i16_16k_S1"]
+full_save_s = m4["save"]["reply"]["us"] / 1e6
+
+
+def usb_observation():
+    if usb_delivery is None:
+        return "The original native USB figures are host send rates. Board-delivery verification is pending."
+    burst = list(usb_delivery["bauds"].values())
+    delivered = ", ".join(f"{row['received_samples']:,}/{row['expected_samples']:,}" for row in burst)
+    real_time = sum(row["carries"] for row in usb_delivery["realtime"])
+    passing = [row for row in usb_delivery.get("paced", []) if row["zero_loss"] and row["board_seconds"]]
+    fastest = max(passing, key=lambda row: row["received_bytes_per_s"], default=None)
+    paced = (f" Best passing paced rate: {fastest['received_bytes_per_s']/1000:.1f} kB/s."
+             if fastest else "")
+    return (f"Native USB ({usb_delivery['port']}) accepted {delivered} samples in the unlimited trials "
+            f"(115200, 921600, 2M nominal baud). {real_time}/5 real-time formats passed.{paced}")
+
+
+def feature_link_observation():
+    rows = []
+    for transport in ("uart", "usb"):
+        log = optional(f"mission3_fft_{transport}.json")
+        if log and log["stream"]["zero_loss"]:
+            rows.append(f"{transport.upper()} {log['port']}: {log['stream']['received_features']} frames, "
+                        f"{log['compute_us_avg']/1000:.3f} ms compute, {log['lag_ms_median']:.2f} ms median lag")
+    prefix = "Matched 10 s FFT checks: " + "; ".join(rows) + ". " if rows else ""
+    return prefix + "The starter DFT timing comes from the original run. A matched two-port DFT retest was not performed."
+
+
+def sweep_observation(log, label):
+    if log is None:
+        return f"{label}: fresh sweep pending."
+    speed = log["fastest_measured_zero_loss_speed"]
+    if speed is None:
+        return f"{label}: no zero-loss trial in the measured sweep."
+    limit = "some faster trials lost data" if log["loss_observed"] else "no loss boundary observed"
+    requested = log["best_requested_speed"]
+    setting = f"{requested}x requested" if requested else "unlimited requested"
+    return f"{label}: {speed:.2f}x best observed board rate ({setting}; {limit})."
+
+
+def injected_observation():
+    if skip_check is None:
+        return f"Original injection recorded {m4['skip']['seq_gaps']} sequence gaps."
+    check = skip_check["skip"]
+    return (f"The {check['audio_seconds']:.0f} s repeat on {skip_check['port']} detected three missing packets "
+            f"and {check['observed_missing_features']} windows. Every surviving timestamp matched the baseline "
+            f"and the maximum feature delta was {check['max_difference_db']:.5f} dB.")
+
+
+link_rates = " ".join((sweep_observation(uart_sweep, "UART 20 ms"),
+                       sweep_observation(uart_stress, "UART 10 ms stress"),
+                       sweep_observation(usb_sweep, "Native USB 20 ms")))
 
 TOOLS = """Board: ESP32S3 Dev Module (ESP32-S3-DevKitC-1 N16R8)
 USB Mode: Hardware CDC and JTAG
@@ -40,8 +103,8 @@ Upload Speed: 921600
 Ports used: COM3 (CH343 USB-UART bridge, 115200/921600/2M baud) and COM6
   (native USB CDC, VID 303A:1001; baud setting ignored). The user reconnected the
   board on the native USB port after COM3 was unplugged, so the two ports were
-  measured separately. Full 144-clip capture was on COM3; skip/speed search and
-  the remaining mission 5 streams were on COM6.
+  measured separately. The full 144-clip capture was on COM3. Use the port and
+  transport recorded in each JSON result for the later verification runs.
 """
 
 DATA_CARD = """# Data card -- team 20 module 2 dataset
@@ -57,7 +120,7 @@ streamed at speed = 1.0 on COM3 at 2,000,000 baud, stored in PSRAM and copied to
 LittleFS.
 **Contents:** `features` (7056 x 40 float32, dB), `label`, `clip_id`,
 `first_sample`; `features_all` / `first_sample_all` keep all 7199 raw frames
-for auditing. 1176 labelled frames per class.
+for auditing. The `class_summary` entry shows 1176 labelled frames per class.
 **Loss accounting:** 7200 packets, 2,304,000 samples, 7199/7199 feature frames,
 0 bad CRC, 0 sequence gaps, 0 UART errors, 0 store-full events. 143 frames that
 straddled a clip boundary were deliberately dropped so no frame has two labels.
@@ -71,20 +134,19 @@ accuracy, or comparing codecs/boards other than this ESP32-S3 setup. It is a
 sensor-acquisition sanity-check dataset.
 """
 
-MEMO = """# One-page commitment memo -- team 20 (ontheedge)
+MEMO = f"""# One-page commitment memo -- team 20 (ontheedge)
 
 **Sampling / format / scale.** 16 kHz with the anti-alias filter on, int16, S = 1.0.
 The recordings are normalised to [-1, 1], so S = 1.0 uses the full 16-bit range
 without clipping. A real doorbell would first listen to 100 ms before any command,
 take the 99.9th percentile of |x|, and choose S = min(0.9, 1.1 * that value) so the
 quiet room sets a fine step but a loud knock does not clip.
-**Link.** COM3 (CH343 UART bridge) at 2,000,000 baud measured 186 kB/s usable,
-so 16 kHz int16 (32 kB/s) had a 5.8x margin. COM6 native USB CDC measured
-~440 kB/s regardless of the baud setting and carried every format at speed=1.
-Highest zero-loss setting measured: 4.0x on COM6; on COM3 the measured 186 kB/s
-implies ~5.8x (the COM3 zero-loss sweep was not repeated after reconnection).
+**Link.** Use the CH343 UART bridge at 2,000,000 baud and speed=1.
+The 16 kHz int16 input requires 32 kB/s before framing.
+{sweep_observation(uart_sweep, "UART sweep")}
 **Storage.** PSRAM holds the 4,608,000-byte recording while streaming; SAVE copies
-it to LittleFS `/rec.bin`. PSRAM is 8 MB OPI; LittleFS is 7,208,960 B, used
+it to LittleFS `/rec.bin`. The recorded full SAVE took {full_save_s:.1f} s.
+PSRAM is 8 MB OPI; LittleFS is 7,208,960 B, used
 4,628,480 B after SAVE, leaving 2,580,480 B. Tools settings are in
 `report/tools_settings.md`; the two that matter most are Flash Size = 16 MB with
 the 6.93 MB SPIFFS partition, and PSRAM = OPI PSRAM (the default 4 MB / PSRAM
@@ -97,8 +159,8 @@ the laptop. The 13-byte link header and CRC are included.
 0 sequence gaps, 0 UART errors; a deliberate skip of packets 10, 11 and 200 is
 caught by seq_gaps and by the absolute first_sample (the sketch derives
 first_sample from the sequence number, so labels cannot shift after a gap).
-**Laptop vs board.** Same int16 samples: max 0.0001 dB (float32 board maths).
-Original float32 vs board: mean 0.00 dB, worst 0.15 dB; nearest-centroid accuracy
+**Laptop vs board.** Same int16 samples: max {baseline_16k['board_vs_quant']['worst']:.6f} dB.
+Original float32 vs board: mean 0.0047 dB, worst 0.15 dB; nearest-centroid accuracy
 is 0.750 with laptop features and 0.750 with board features, so the difference
 does not matter for this classifier.
 **Most likely failure.** Re-flashing with the Arduino default Tools settings
@@ -109,9 +171,10 @@ the second most likely is using only the COM port at 115200 baud, which carries
 
 LLM = """# LLM log and team reflection
 
-The LLM (opencode / big-pickle) was used for explanations, hints and debugging,
-never as a substitute for a measurement. Every quantitative claim below was
-tested on the board.
+The team used an LLM for explanations, hints and debugging. The later
+verification pass used Codex to audit the saved artifacts and update the
+experiment scripts. Hardware results come from saved board counters. The
+filtered 8 kHz comparison was recomputed from saved board feature rows.
 
 | Mission | Question asked of the LLM | Answer / how we checked it |
 |---|---|---|
@@ -122,8 +185,10 @@ tested on the board.
 | 3 | Hints: twiddle-factor table, radix-2 FFT, ESP-DSP? | We wrote an in-place iterative radix-2 FFT with precomputed twiddles and bit reversal (no external library): 1,623 us/frame, max output error 0.00010 dB vs NumPy. |
 | 4 | How can a lost packet shift labels, and how do we stop it? | Use sequence numbers to derive absolute sample indices, and reset the framer on a gap. Verified: after skip=(10,11,200) every first_sample stayed a multiple of 320. |
 | 4 | Why did `SAVE` report `ERR flash full` on the second run? | LittleFS had the old `/rec.bin`; the new cmdSave removes it before checking free space. |
-| 4 | Why did the full 144-clip skip test fail on native USB? | At speed=0 the CDC receive buffer overflowed; a 10 s speed=1 run with the same skip indices gave seq_gaps=3, samples=159040, 0 bad CRC and all first_sample values multiples of 320. |
+| 4 | Why did the unlimited USB burst lose data? | The new paced and unlimited sweeps log accepted samples, sequence gaps and the true board rate. The UART injection repeat compared exact surviving timestamps and features to the baseline. |
 | 5 | What is a nearest-centroid classifier and how should dimensions be standardised? | Per-clip mean+std of each band, standardise with training mean/spread, average per class, classify by Euclidean distance. Implemented and run. |
+| Review | Which measurements did the original scripts obscure? | Fixed the Mission 4 indentation, separated requested rate from delivered rate, and recomputed the 8 kHz comparison with filtered laptop audio. |
+| Review | Why did long flash retrieval lose bytes? | Used bounded reads and a Windows receive buffer. Verified complete flash readback; Part 3 retries at 921600 baud and resumes when PSRAM is empty. |
 | Report | How to produce a PDF on a Windows laptop with no C: space? | Matplotlib `PdfPages`, writing all outputs to E:. |
 
 **Reflection / roles (team 20: Alapati Asrith, Tejas Kurnool, Adithya P, Mali Harsh Sanjay):**
@@ -159,9 +224,13 @@ RECORDS = {
         aim="Measure the laptop -> ESP32-S3 byte pipe on both the COM (UART bridge) and native USB CDC ports, quantify header overhead, and decide which audio formats fit in real time.",
         background="A UART spends 10 bits per byte; USB CDC ignores baud. The starter frames carry 13 bytes of magic/type/seq/len/CRC around each payload.",
         prediction="16 kHz audio is 64000/32000/16000 B/s (f32/i16/i8); 8 kHz is 16000/8000 B/s (i16/i8). 115200 baud carries 11520 B/s, 921600 carries 92160, 2M carries 200000. USB CDC should ignore baud and be much faster.",
-        method="`mission1.py` streams 5 s of int16 at speed=0 on COM3 at each baud (with a warm-up run), sweeps samples_per_packet at 2M, and streams 1 s of every format at speed=1. `mission1_usb.py` repeats the throughput and real-time table on COM6 after the user reconnected the native USB cable.",
-        observations=f"COM3: {m1['bauds']['115200']['bytes_per_s']/1000:.2f} / {m1['bauds']['921600']['bytes_per_s']/1000:.2f} / {m1['bauds']['2000000']['bytes_per_s']/1000:.2f} kB/s. Packet sweep at 2M: " + ", ".join(f"sps={r['sps']} {r['bytes_per_s']/1000:.1f} kB/s" for r in m1['packet_sizes']) + ". At 115200 only 8 kHz i8 fitted (1.01); at 921600 and 2M every format ran at ~1.00. COM6 native USB CDC: " + ", ".join(f"{k} baud {m1['usb']['bauds'][k]['bytes_per_s']/1000:.1f} kB/s" for k in m1['usb']['bauds']) + " (baud ignored), and all five formats ran at ratio 1.00. Feature traffic back = 9050 B/s (40 mel, 50 frames/s) or 7300 B/s (13 MFCC, 100 frames/s).",
-        analysis="The COM3 rates are ~93-99% of the theoretical UART limit, so the CH343 bridge is the bottleneck, not Python. Small packets waste the 13-byte header: 8 samples/packet carries only 16 useful bytes in a 29-byte frame. Native USB was ~2.4x faster than the best UART setting and carried even 16 kHz float32 comfortably; the two ports could only be tested one at a time because the user swapped cables.",
+        method="Measure UART with mission1.py and native USB with mission1_usb.py. Record board samples, CRCs, sequence gaps and board elapsed time for unlimited bursts, paced input and the real-time format matrix.",
+        observations="UART host send rates at 115200, 921600 and 2M: " + " / ".join(
+            f"{m1['bauds'][rate]['bytes_per_s']/1000:.2f}" for rate in ("115200", "921600", "2000000")
+        ) + " kB/s. UART packet sweep: " + ", ".join(
+            f"{r['sps']} samples: {r['bytes_per_s']/1000:.1f} kB/s" for r in m1["packet_sizes"]
+        ) + ". " + usb_observation() + " Return traffic is 9,050 B/s for log-mel and 7,300 B/s for MFCC.",
+        analysis="The UART line rate bounds throughput. Small packets share the link with the 13-byte header. Native USB throughput must be measured from the board counters and elapsed time because host writes can finish before all bytes reach the board.",
         learnt="Baud is real on the UART bridge and meaningless on native USB. Measure with enough bytes and discard the first run. Packet size matters almost as much as baud. A direct USB cable removes the bridge bottleneck.",
         llm="Asked for bytes/s over ESP32 USB and for the meaning of baud on CDC; measured COM3 first, then measured COM6 native USB after the user reconnected it. See llm_log.md."),
     2: dict(
@@ -169,7 +238,7 @@ RECORDS = {
         background="Sampling below Nyquist without an analogue filter folds high frequencies. Quantisation error depends on step size; PSRAM and flash have different volatility and Tools-menu requirements.",
         prediction="The 6.4 kHz regulator whine should alias to 8000-6400 = ~1600 Hz at 8 kHz. int16 should give ~80 dB SQNR, int8 ~30 dB. A smaller S helps silence but clips the word. PSRAM should hold 4.61 MB; only ~3.4 MB of SPIFFS comes with the default 16 MB scheme, so a larger partition is needed.",
         method="`mission2.py` plots 48 kHz / 8 kHz spectra of a silence clip, computes SQNR for (16,1.0), (8,1.0), (8,0.5), (8,0.25), binary-searches the largest SRAM allocation, probes PSRAM, and runs SAVE/dump/reset on a 96 kB recording.",
-        observations=f"Whine {m2['room']['whine']:.1f} Hz -> unfiltered 8 kHz alias {m2['antialias']['alias_measured_hz']:.1f} Hz (predicted {m2['antialias']['alias_predicted_hz']:.1f}); filtered peak {m2['antialias']['attenuation_db']:.1f} dB lower. SQNR word/silence: 79.65/72.29 dB (i16), 31.45/24.02 (i8 S=1), 37.44/30.07 (S=0.5), 14.70/36.07 (S=0.25, 2.77% clipped). Largest SRAM block {m2['sram_max_bytes']} B = {m2['sram_seconds_i16']:.2f} s i16; PSRAM accepted 7.5 MB and refused 9 MB (largest 8,257,524 B). SAVE wrote 96,000 B in 227 ms with matching CRC; after reset flash CRC matched and PSRAM was empty.",
+        observations=f"Whine {m2['room']['whine']:.1f} Hz folded to {m2['antialias']['alias_measured_hz']:.1f} Hz at 8 kHz. Int16 word/silence SQNR: 79.65/72.29 dB. Int8 word/silence SQNR: 31.45/24.02 dB at S=1 and 37.44/30.07 dB at S=0.5. SRAM held {m2['sram_max_bytes']:,} B; PSRAM accepted 7.5 MB and refused 9 MB. SAVE took {m2['save']['save']['us']/1000:.1f} ms for 96,000 B and {full_save_s:.1f} s for the full recording. Flash size and CRC survived the power cycle.",
         analysis="The alias is exactly the distance of the whine from 8 kHz, and the filter removes it before sampling, which no digital filter could do afterwards. int16 is comfortably enough; int8 S=0.5 is the best compromise, while S=0.25 ruins the word by clipping. SRAM cannot hold a 144-clip set, PSRAM can. Flash needs a custom partition because the default 16 MB scheme only offers 3.43 MB of SPIFFS.",
         learnt="Filter before you sample. A quantiser that is optimal for silence is wrong for speech. OPI PSRAM and a large SPIFFS partition are Tools settings, not code. Flash survives reset; PSRAM does not.",
         llm="Asked about N16R8 letters, PSRAM refusal, and aliasing formula; confirmed each by INFO and by the measured spectrum / allocation result."),
@@ -177,32 +246,31 @@ RECORDS = {
         aim="Implement the feature recipe on the laptop, make the board's features fast enough, and find the compute/link bottleneck.",
         background="The starter computes a 512-point DFT with 246k sinf/cosf calls per frame, which took 1.86 s on this board. A radix-2 FFT with precomputed twiddles needs O(N log N) operations. Budget: one frame every 20 ms.",
         prediction="FFT should be ~1000x faster with <0.05 dB output change. Compute should be far below the 20 ms budget, so the UART link should be the bottleneck at high speed.",
-        method="`mission3.py` plots log-mel for all six classes, streams 10 s at speed=1 on COM at 921600 and 2M, times speed=0 with features on/off, tests win400/hop160/13 MFCC, and compares board features with NumPy on the same int16 samples. The original features.h was compiled separately to measure the 'before' time.",
-        observations=f"Before: {m3['compute_before_us']:,} us/frame. After: {m3['compute_after_us']:.0f} us/frame ({m3['speedup']:.0f}x). Board vs NumPy max {m3['board_vs_numpy']['max_db']:.5f} dB. speed=1: 499/499 frames at both bauds, lag {m3['speed1'][0]['lag_ms_median']:.1f} ms (921600) and {m3['speed1'][1]['lag_ms_median']:.1f} ms (2M). speed=0 at 2M: {m3['fastest']['feat=0']['speedup']:.2f}x with features off, {m3['fastest']['feat=1']['speedup']:.2f}x on. 13 MFCC/10 ms: {m3['settings']['mfcc13_25_10']['compute_us_avg']:.0f} us, {m3['settings']['mfcc13_25_10']['bytes_back_s']:.0f} B/s versus 1624 us and 9050 B/s for 40 mel/20 ms.",
+        method="Use identical 10 s FFT workloads for UART and native USB. Record feature latency, compute time, counts and the error against NumPy on the same quantised input. Earlier runs also compared features on/off and 13 MFCCs at a 10 ms hop.",
+        observations=f"Original starter DFT: {m3['compute_before_us']:,} us/frame. Original FFT: {m3['compute_after_us']:.0f} us/frame ({m3['speedup']:.0f}x speedup). " + feature_link_observation() + f" In the full saved capture the same-input error peaks at {baseline_16k['board_vs_quant']['worst']:.6f} dB. MFCC at a 10 ms hop cost {m3['settings']['mfcc13_25_10']['compute_us_avg']:.0f} us and 7,300 B/s.",
         analysis="1.62 ms is 8% of the 20 ms budget, so the board keeps up easily and the ~5.7x ceiling is set by the 186 kB/s link, not by compute. Returning 13 MFCCs at 100 frames/s actually uses fewer bytes/s (7300) than 40 mel values at 50 frames/s (9050), while compute barely changes.",
-        learnt="Precomputed twiddles and in-place radix-2 are enough; ESP-DSP was not needed. Compare on the same quantised samples. Lag grew on the slower port even with identical compute, proving it was link queueing.",
+        learnt="Precomputed twiddles and an in-place radix-2 FFT fit the frame budget. Compare identical quantised samples and report compute separately from transport and buffering delay.",
         llm="Asked for FFT hints (twiddle table, radix-2), an estimate of 512-point FFT time, and whether ESP-DSP was needed; wrote and tested our own FFT, then measured before/after on the board."),
     4: dict(
         aim="Stream all 144 clips, prove nothing was lost, label the dataset, and make the labels robust to lost packets.",
         background="Sequence numbers reveal missing packets, CRCs reveal damaged ones, and first_sample ties a feature frame to a sample and therefore to a clip.",
         prediction=f"7200 packets, 2,304,000 samples, {m4['predictions']['feature_frames']} feature frames, 4,608,000 bytes. A skipped packet should reduce the board's sample count but must not shift later labels.",
-        method="`mission4.py` streams the concatenated 144 clips at speed=1 on COM3 with PSRAM storage, SAVEs and dumps flash, resets the board, builds the NPZ. `mission4_finish.py` repeats skip=(10,11,200) on COM6 and searches the fastest zero-loss speed there.",
-        observations=f"Full run: {m4['full_run']['packets_sent']} packets, {m4['full_run']['received_features']}/{m4['full_run']['expected_features']} frames, lost {m4['full_run']['lost_features']}, bad CRC {m4['full_run']['bad_crc']}, seq gaps {m4['full_run']['seq_gaps']}, samples {m4['full_run']['samples']}, UART errors {m4['full_run']['uart_errors']}, stored {m4['full_run']['stored']}. SAVE n=4,608,000 CRC matched; after reset flash still matched and PSRAM was empty. Dataset: {m4['dataset']['kept_frames']} frames, {m4['dataset']['dropped_straddling']} straddling frames dropped, {m4['dataset']['per_class']['on']} per class. Skip test on COM6: {m4['skip']['seq_gaps']} gaps, {m4['skip']['samples']} samples, {m4['skip']['received_features']} features, {m4['skip']['first_sample_non_multiple']} misaligned indices. Fastest zero-loss on COM6: {m4['fastest_zero_loss_COM6']}x; 8x and above produced CRC/gap losses on USB CDC.",
-        analysis="A zero-loss run is possible at the memo settings. Dropping the 143 boundary-straddling frames gives each clip exactly 49 unambiguous frames. Deriving first_sample from seq * samples_per_packet and clearing the framer on a gap means a missing packet cannot silently relabel everything after it; the board's sample counter was short by exactly 960 samples after three skipped packets, and every remaining first_sample stayed a multiple of 320. At 8x on native USB, CDC buffering overflowed before compute did.",
+        method="Stream all clips at speed=1. Check PSRAM CRC, SAVE, physically disconnect power, reconnect and verify a byte-for-byte dump. Rebuild the NPZ, inject three known omissions and compare surviving timestamps and feature values. Sweep achieved rates on each physical link.",
+        observations=f"Full capture: {m4['full_run']['packets_sent']:,} audio packets, {m4['full_run']['samples']:,} samples, {m4['full_run']['received_features']:,}/{m4['full_run']['expected_features']:,} frames, zero CRC errors, gaps and UART errors. The full SAVE took {full_save_s:.1f} s. After power cycle PSRAM was empty and flash matched. Dataset: {m4['dataset']['kept_frames']:,} retained and {m4['dataset']['dropped_straddling']} straddling frames omitted. " + injected_observation() + " " + link_rates,
+        analysis="Sequence numbers preserve absolute sample positions. The framer clears its window after a gap. A passing rate trial must match board counters and all expected timestamps. Compare achieved rates at a 20 ms hop and report the separate 10 ms stress results with their settings.",
         learnt="Count at every layer (laptop, wire, board). A CRC and a sequence number catch different failures. Flash persistence must be checked after a real reset. Sequence-derived indices are worth the small sketch change.",
         llm="Asked how to stop lost packets shifting labels (answer: sequence-derived absolute sample index and framer reset) and why SAVE reported flash full (answer: remove old file first); both were implemented and verified."),
     5: dict(
         aim="Measure laptop-vs-board feature difference, separate its causes, and see whether it changes classification.",
         background="int16 quantisation, different float maths and aliasing can all move log-mel values. A nearest-centroid classifier on per-clip mean/std is a simple downstream test.",
         prediction="Board maths on the same samples should match NumPy to <0.05 dB. Original float32 vs board should differ mainly in quiet bands; accuracy should be similar because int16 noise is tiny. int8 and 8 kHz no-filter should be worse.",
-        method="`mission5.py` computes NumPy features from original float32 and from the same quantised samples, aligns them to the board frames by first_sample/hop, plots per-band-per-class heat maps, and trains/tests a nearest-centroid classifier on 2/3 vs 1/3 of the clips.",
+        method="Align by absolute sample index. Compare filtered float32 laptop input with the board output. Isolate quantisation and board math using the exact board input before and after quantisation. Train on 96 laptop clips and evaluate on the same 48 held-out clips for both feature sources.",
         observations="; ".join(
-            f"{k}: laptop vs board mean {v['laptop_vs_board']['mean']:.2f} dB, "
-            f"worst {v['laptop_vs_board']['worst']:.2f} dB; board vs quant mean "
-            f"{v['board_vs_quant']['mean']:.4f} dB; nearest centroid laptop "
-            f"{v['nearest_centroid']['laptop']} vs board {v['nearest_centroid']['board']}"
-            for k, v in m5["settings"].items()) + ". All four settings streamed 7199 frames with 0 lost on COM6 at 4x (i16 from the saved dataset).",
-        analysis="The board's FFT is numerically identical to NumPy on identical quantised samples (0.0000 dB). The remaining laptop-vs-board gap comes from input differences: int8 S=1 shifts features by 1.48 dB mean and drops accuracy from 0.750 to 0.625; S=0.5 reduces the shift to 0.77 dB and accuracy to 0.729; 8 kHz without the anti-alias filter adds strong aliasing and both accuracies fall to 0.646. For int16 the 0.15 dB worst case is quiet-band quantisation noise, not a firmware bug.",
+            f"{k}: mean/worst {v['laptop_vs_board']['mean']:.3f}/{v['laptop_vs_board']['worst']:.2f} dB; "
+            f"same-input max {v['board_vs_quant']['worst']:.6f} dB; accuracy laptop "
+            f"{v['nearest_centroid']['laptop']:.2%}, board {v['nearest_centroid']['board']:.2%}"
+            for k, v in m5["settings"].items()) + ".",
+        analysis=f"The 16 kHz int16 baseline gives 75% accuracy on both feature sources. Smaller int8 scale improves average resolution but can clip peaks. At 8 kHz, the required filtered laptop reference gives {comparison_8k['laptop_vs_board']['mean']:.2f} dB mean difference against the unfiltered board. The isolated aliasing error is {comparison_8k['aliasing_only']['mean']:.2f} dB. Same-input error stays below 0.05 dB in every setting.",
         learnt="Separate maths error from input-data error before blaming the board. Heat maps show where dB differences hide. A classifier is the honest test of whether a difference matters.",
         llm="Asked for nearest-centroid and standardisation guidance; implemented it directly and verified with the saved dataset."),
 }
@@ -221,16 +289,79 @@ def write_markdown():
             f.write(txt)
 
 
-def add_text_page(pdf, title, text, size=8.2):
-    fig = plt.figure(figsize=(8.27, 11.69))
-    fig.text(0.06, 0.95, title, fontsize=15, weight="bold", va="top")
-    lines = []
+def report_page(pdf, title):
+    fig = plt.figure(figsize=(8.27, 11.69), facecolor="white")
+    fig.text(0.07, 0.96, "EDGE AI  /  MODULE 2  /  TEAM 20",
+             fontsize=9, color="#176b73", weight="bold", va="top")
+    fig.text(0.07, 0.925, title, fontsize=19, weight="bold", color="#142a40", va="top")
+    fig.add_artist(plt.Line2D([0.07, 0.93], [0.883, 0.883], transform=fig.transFigure,
+                             color="#cad8df", linewidth=0.8))
+    fig.text(0.07, 0.038, "The Doorbell's Ears", fontsize=8, color="#526675")
+    fig.text(0.93, 0.038, str(pdf.get_pagecount() + 1), ha="right", fontsize=8, color="#526675")
+    return fig
+
+
+def add_text_page(pdf, title, text):
+    rows = []
     for raw in text.splitlines():
-        lines += textwrap.wrap(raw, width=104) or [""]
-    body = "\n".join(lines[:62])
-    fig.text(0.06, 0.91, body, fontsize=size, va="top", family="monospace")
-    fig.text(0.5, 0.02, f"team 20 -- Module 2 -- {title}", ha="center", fontsize=7, color="gray")
-    pdf.savefig(fig); plt.close(fig)
+        stripped = raw.replace("**", "").replace("`", "")
+        label, separator, body = stripped.partition(": ")
+        if separator and label in {"AIM", "BACKGROUND", "PREDICTION", "METHOD", "OBSERVATIONS",
+                                    "ANALYSIS", "WHAT WE LEARNT", "LLM LOG"}:
+            rows.append((label.title() if label != "LLM LOG" else "LLM log", True))
+            stripped = body
+        elif stripped.startswith("# "):
+            continue
+        rows.extend((line, False) for line in (textwrap.wrap(stripped, width=92) or [""]))
+    for start in range(0, len(rows), 45):
+        page_title = title if start == 0 else f"{title} (continued)"
+        fig = report_page(pdf, page_title)
+        y = 0.852
+        for line, heading in rows[start:start + 45]:
+            if line:
+                fig.text(0.07, y, line, fontsize=10 if heading else 9.6, va="top",
+                         weight="bold" if heading else "normal", color="#176b73" if heading else "#243c4b")
+            y -= 0.017 if line else 0.010
+        pdf.savefig(fig)
+        plt.close(fig)
+
+
+def add_figure_page(pdf, title, files):
+    fig = report_page(pdf, title)
+    height = 0.75 / len(files)
+    for i, filename in enumerate(files):
+        ax = fig.add_axes([0.07, 0.08 + height * (len(files) - i - 1), 0.86, height])
+        ax.imshow(imread(os.path.join(FIG, filename)))
+        ax.axis("off")
+    pdf.savefig(fig)
+    plt.close(fig)
+
+
+def add_sweep_page(pdf):
+    measurements = [(name, data, color) for name, data, color in (
+        ("UART, 20 ms", uart_sweep, "#176b73"),
+        ("Native USB, 20 ms", usb_sweep, "#4b64a2"),
+        ("UART stress, 10 ms", uart_stress, "#be713d"),
+    ) if data is not None]
+    if not measurements:
+        return
+    fig = report_page(pdf, "Mission 4 | Board-verified speed")
+    ax = fig.add_axes([0.12, 0.44, 0.78, 0.36])
+    for name, log, color in measurements:
+        rates = [row["received_bytes_per_s"] / 32000 if row["received_bytes_per_s"] is not None
+                 else float("nan") for row in log["trials"]]
+        ax.plot(range(len(rates)), rates, color=color, marker="o", label=name)
+        failed = [i for i, row in enumerate(log["trials"]) if not row["zero_loss"]]
+        ax.scatter(failed, [rates[i] for i in failed], marker="x", s=100, color="#a8283c", zorder=3)
+    ax.set_xticks(range(8), ["1x", "2x", "3x", "4x", "5x", "6x", "8x", "Unlimited"])
+    ax.set_xlabel("Requested pacing")
+    ax.set_ylabel("Accepted audio / board elapsed time (x real time)")
+    ax.grid(axis="y", alpha=0.25)
+    ax.legend()
+    fig.text(0.12, 0.36, "Red marks show failed loss or alignment checks.", fontsize=10, color="#243c4b")
+    fig.text(0.12, 0.33, "The two 20 ms runs use the same five-second workload.", fontsize=10, color="#243c4b")
+    pdf.savefig(fig)
+    plt.close(fig)
 
 
 def make_pdf():
@@ -241,8 +372,9 @@ def make_pdf():
                        "Board: ESP32-S3-DevKitC-1 N16R8; COM3 CH343 UART bridge and COM6 native USB CDC\n\n"
                        "Deliverables: mission records, code, finished sketch, Tools settings, dataset, "
                        "data card, commitment memo, LLM log.\n"
-                       "All measurements were made on the connected laptop; figures are in figures/.\n"
-                       "Both ports were measured separately after the user swapped cables.")
+                       "Board and host counters are saved as JSON under results/. "
+                       "The feature dataset and Mission 5 comparisons can be reproduced offline.\n"
+                       "Recorded port identifiers are listed alongside each experiment.")
         for i in range(1, 6):
             rec = RECORDS[i]
             text = "\n\n".join(f"{h.upper()}: {b}" for h, b in predictions(rec))
@@ -251,15 +383,19 @@ def make_pdf():
         add_text_page(pdf, "Commitment memo", MEMO)
         add_text_page(pdf, "LLM log and reflection", LLM)
         add_text_page(pdf, "Tools settings", TOOLS)
-        for fn in ["m1_speed_baud.png", "m1_realtime.png", "m2_spectra.png",
-                   "m3_compute.png", "m4_labels.png", "m5_accuracy.png"]:
-            fp = os.path.join(FIG, fn)
-            if os.path.exists(fp):
-                img = imread(fp)
-                h, w = img.shape[:2]
-                fig = plt.figure(figsize=(11, 11 * h / w))
-                plt.imshow(img); plt.axis("off"); plt.tight_layout()
-                pdf.savefig(fig); plt.close(fig)
+        figures = [
+            ("Mission 1 | Historical host timings", ["m1_speed_baud.png", "m1_realtime.png"]),
+            ("Mission 2 | Sampling and aliasing", ["m2_spectra.png"]),
+            ("Mission 3 | Feature compute time", ["m3_compute.png"]),
+            ("Mission 4 | Labelled feature frames", ["m4_labels.png"]),
+            ("Mission 5 | Held-out clip accuracy", ["m5_accuracy.png"]),
+            ("Mission 5 | 8 kHz error sources",
+             ["m5_heat_i16_8k_nofilter_laptop.png", "m5_heat_i16_8k_nofilter_aliasing.png",
+              "m5_heat_i16_8k_nofilter_quant.png"]),
+        ]
+        for title, files in figures:
+            add_figure_page(pdf, title, files)
+        add_sweep_page(pdf)
     print("wrote", path)
 
 

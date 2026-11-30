@@ -3,6 +3,46 @@
 **AI255TBD Edge AI · Module 2 assignment: Sensor Data Acquisition on the Board**
 Team of four · one ESP32-S3-DevKitC-1 N16R8 per team
 
+## Reproduce Team 20's results
+
+Install the Python dependencies with `python -m pip install numpy pyserial matplotlib`.
+Run the commands below from this folder.
+
+| Check | Command | Evidence |
+|---|---|---|
+| Inspect loss counters and dataset | `python part4_dataset.py` | Saved run counters and the verified NPZ classification table |
+| Rebuild the dataset offline | `python mission4.py --offline` | The 7,056 retained rows and their labels, rebuilt from saved board frames |
+| Reproduce the laptop comparison | `python mission5.py --offline` | All four comparisons, heat maps and held-out classifier results |
+| Regenerate the report | `python make_report.py` | PDF and Markdown based on the saved measurements |
+
+The first NPZ entry, `class_summary`, shows the clip and frame totals when expanded.
+Use `python board_link.py ports` to identify the board's two interfaces. The
+commands below use the port names from the recorded tests. Substitute the
+corresponding port on your machine.
+
+```powershell
+python mission4.py --port COM3
+python mission4.py --skip-only --port COM3
+python mission4_finish.py --port COM3 --transport uart
+python mission4_finish.py --port COM3 --transport uart --hop 160
+python mission1_usb.py --port COM4
+python mission3.py --compare-link uart --port COM3
+python mission3.py --compare-link usb --port COM4
+python mission4_finish.py --port COM4 --transport usb
+```
+
+The full Mission 4 run streams all 144 clips at real time, writes LittleFS and
+pauses for a physical power cut. Disconnect all power until the LED goes out
+before reconnecting. The other live commands collect new evidence under
+`results/`, with separate files for UART and native USB. The Mission 3
+link checks use the optimized sketch. Use `--firmware starter` to record a
+separate measurement after flashing the original starter sketch.
+
+Start with the [mission records](report/mission_records.md) for observations,
+or open the [submission PDF](team_20_module2_report.pdf) for the complete report.
+
+---
+
 Your laptop plays the doorbell's microphone. You stream your team's audio from
 Python to the ESP32-S3. The board keeps the recording, turns it into features
 as the sound arrives, and sends those features back. You prove that nothing was

@@ -1,8 +1,10 @@
 """Mission 3 -- features on the board: windowing, log-mel, speed of compute."""
 from __future__ import annotations
 
+import argparse
 import json
 import time
+from pathlib import Path
 
 import numpy as np
 import matplotlib
@@ -10,7 +12,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 import doorbell as D
-from board_link import Board
+from board_link import Board, board_session, describe_port
+from stream_checks import stream_evidence, timing_summary
 from team_audio import get_clip
 
 ROOT = D.__file__.rsplit("\\", 1)[0] + "\\"
@@ -51,7 +54,52 @@ def run(baud, seconds=10, feat=True, win=480, hop=320, nfft=512, mels=40, mfcc=0
     return r
 
 
+def measure_link(port, transport, baud, firmware, output):
+    """Run the same 10-second real-time workload on either physical link."""
+    port_info = describe_port(port, transport)
+    audio = D.all_clips()[:10 * D.FS]
+    q = D.quantise(audio, 16, 1.0)
+    payload = D.pack(q, 16)
+    with board_session(port, baud) as b:
+        result = b.stream(payload, fs=D.FS, speed=1.0)
+    evidence = stream_evidence(result, len(audio), 2)
+    expected = np.arange(0, len(audio) - D.WIN + 1, D.HOP)
+    aligned = np.array_equal(result["first_sample"], expected)
+    tolerance = None
+    if aligned:
+        reference = D.features(D.dequantise(q, 16, 1.0))
+        tolerance = float(np.max(np.abs(result["features"] - reference)))
+    timing = timing_summary(result)
+    budget = D.HOP * 1e6 / D.FS
+    data = dict(port=port, transport=transport, baud=baud, firmware=firmware, budget_us=budget,
+                stream=evidence, alignment_ok=aligned, max_difference_db=tolerance, **port_info, **timing)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    print(f"{transport} on {port}: {evidence['received_features']}/{len(expected)} features, "
+          f"avg compute {timing['compute_us_avg']} us, median lag {timing['lag_ms_median']} ms. "
+          f"Saved {output}")
+    if firmware == "fft" and (not evidence["zero_loss"] or tolerance is None or not tolerance <= 0.05):
+        raise RuntimeError("FFT capture failed loss, timestamp, or feature-tolerance checks")
+
+
 def main():
+    global PORT
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", default=PORT)
+    parser.add_argument("--compare-link", choices=("uart", "usb"))
+    parser.add_argument("--baud", type=int)
+    parser.add_argument("--firmware", choices=("fft", "starter"), default="fft",
+                        help="Label the firmware already flashed on the board")
+    parser.add_argument("--output", type=Path)
+    args = parser.parse_args()
+    PORT = args.port
+    if args.compare_link:
+        baud = args.baud or (2000000 if args.compare_link == "uart" else 921600)
+        output = args.output or Path(__file__).resolve().parent / "results" / (
+            f"mission3_{args.firmware}_{args.compare_link}.json"
+        )
+        measure_link(PORT, args.compare_link, baud, args.firmware, output)
+        return
     out = {}
     # ------------------------------------------------ log-mel pictures per class
     fig, axs = plt.subplots(2, 3, figsize=(12, 6), sharex=True, sharey=True)
@@ -163,4 +211,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (OSError, RuntimeError, TimeoutError) as error:
+        raise SystemExit(str(error)) from None

@@ -68,6 +68,21 @@ When tested with artificial drops on packets 10, 11, and 200:
 
 ---
 
+### Follow-up evidence
+
+The [live 10-second repeat](../team_20_module2/results/mission4_skip_check.json)
+detected three missing packets and five missing feature windows. Every
+surviving timestamp and feature value matched the saved baseline.
+
+| Link and setting | Best measured board rate | Loss in the sweep |
+|---|---:|---|
+| UART, 2 Mbaud, 20 ms hop | 5.83x | No loss observed within the tested rates |
+| Native USB, 20 ms hop | 4.26x | 6x requested pacing and faster trials lost data |
+| UART stress test, 10 ms hop | 3.79x | Loss started at 5x requested pacing |
+
+The sweep uses accepted samples and board elapsed time. The logs record
+requested pacing separately.
+
 ## 4. Labelling & Boundary Straddling Frames
 
 A clip is exactly 16,000 samples (1.00 second) long. A feature window spans 480 samples (30 ms).
@@ -98,6 +113,10 @@ def label_frames(first_sample, win=480, clip_len=16000):
 ---
 
 ## 5. Dataset File Generation: `team_20_features_i16_16k.npz`
+
+Run `python mission4.py --offline` to verify and rebuild the labels from the
+stored raw feature rows. Expand `class_summary` in the NPZ viewer to see
+the dataset totals.
 
 ```python
 np.savez_compressed(

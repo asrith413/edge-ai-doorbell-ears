@@ -8,6 +8,7 @@ __pycache__/
 # Caches
 mplcache/
 .pytest_cache/
+demo_stream_cache.json
 
 # Audio scratch / recordings
 *.wav

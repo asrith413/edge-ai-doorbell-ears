@@ -1,8 +1,9 @@
 # LLM log and team reflection
 
-The LLM (opencode / big-pickle) was used for explanations, hints and debugging,
-never as a substitute for a measurement. Every quantitative claim below was
-tested on the board.
+The team used an LLM for explanations, hints and debugging. The later
+verification pass used Codex to audit the saved artifacts and update the
+experiment scripts. Hardware results come from saved board counters. The
+filtered 8 kHz comparison was recomputed from saved board feature rows.
 
 | Mission | Question asked of the LLM | Answer / how we checked it |
 |---|---|---|
@@ -13,8 +14,10 @@ tested on the board.
 | 3 | Hints: twiddle-factor table, radix-2 FFT, ESP-DSP? | We wrote an in-place iterative radix-2 FFT with precomputed twiddles and bit reversal (no external library): 1,623 us/frame, max output error 0.00010 dB vs NumPy. |
 | 4 | How can a lost packet shift labels, and how do we stop it? | Use sequence numbers to derive absolute sample indices, and reset the framer on a gap. Verified: after skip=(10,11,200) every first_sample stayed a multiple of 320. |
 | 4 | Why did `SAVE` report `ERR flash full` on the second run? | LittleFS had the old `/rec.bin`; the new cmdSave removes it before checking free space. |
-| 4 | Why did the full 144-clip skip test fail on native USB? | At speed=0 the CDC receive buffer overflowed; a 10 s speed=1 run with the same skip indices gave seq_gaps=3, samples=159040, 0 bad CRC and all first_sample values multiples of 320. |
+| 4 | Why did the unlimited USB burst lose data? | The new paced and unlimited sweeps log accepted samples, sequence gaps and the true board rate. The UART injection repeat compared exact surviving timestamps and features to the baseline. |
 | 5 | What is a nearest-centroid classifier and how should dimensions be standardised? | Per-clip mean+std of each band, standardise with training mean/spread, average per class, classify by Euclidean distance. Implemented and run. |
+| Review | Which measurements did the original scripts obscure? | Fixed the Mission 4 indentation, separated requested rate from delivered rate, and recomputed the 8 kHz comparison with filtered laptop audio. |
+| Review | Why did long flash retrieval lose bytes? | Used bounded reads and a Windows receive buffer. Verified complete flash readback; Part 3 retries at 921600 baud and resumes when PSRAM is empty. |
 | Report | How to produce a PDF on a Windows laptop with no C: space? | Matplotlib `PdfPages`, writing all outputs to E:. |
 
 **Reflection / roles (team 20: Alapati Asrith, Tejas Kurnool, Adithya P, Mali Harsh Sanjay):**
