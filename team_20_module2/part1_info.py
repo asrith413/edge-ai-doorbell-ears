@@ -11,23 +11,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import sys
-import time
-from board_link import Board
-
-
-def connect(port: str = "COM3") -> Board:
-    for baud in (921600, 2000000, 115200):
-        try:
-            b = Board(port, baud)
-            if b.ping():
-                if baud != 921600:
-                    b.set_baud(921600)
-                return b
-            b.close()
-        except Exception:
-            pass
-    raise TimeoutError(f"Could not connect to ESP32-S3 on port '{port}'.")
+from board_link import board_session
 
 
 def main():
@@ -40,9 +24,8 @@ def main():
     print("=" * 72)
     
     print(f"\nConnecting to ESP32-S3 on {args.port}...")
-    b = connect(args.port)
-    info = b.info()
-    b.close()
+    with board_session(args.port) as b:
+        info = b.info()
 
     print("\n[+] ESP32-S3-DevKitC-1 N16R8 Hardware Info (from info()):")
     print("    ------------------------------------------------------------")
@@ -55,8 +38,13 @@ def main():
     print(f"    LittleFS Space Used:     {info['fs_used']:,} bytes")
     print(f"    Current RAM Storage:     {info['stored']:,} bytes (where: {info['where']})")
     print("    ------------------------------------------------------------")
-    print("[OK] Checkpoint 1 verified: 8 MB PSRAM and 7.2 MB LittleFS active!\n")
+    if info["psram_size"] < 4_608_000 or info["fs_total"] < 4_608_000:
+        raise RuntimeError("PSRAM or LittleFS is too small for the Team 20 recording")
+    print("[OK] Checkpoint 1 verified: PSRAM and LittleFS can hold the recording.\n")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (OSError, RuntimeError, KeyError) as error:
+        raise SystemExit(str(error)) from None

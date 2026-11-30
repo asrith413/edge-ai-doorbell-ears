@@ -14,12 +14,29 @@ from stream_checks import stream_evidence
 ROOT = Path(__file__).resolve().parent
 
 
+def compare_surviving(result, first_sample, features):
+    """Join usable frames to their baseline by absolute sample coordinate."""
+    coordinates = result["first_sample"]
+    indices = np.searchsorted(first_sample, coordinates)
+    if (not len(coordinates) or np.any(indices == len(first_sample))
+            or not np.array_equal(first_sample[indices], coordinates)
+            or np.any(np.diff(coordinates) <= 0)):
+        return dict(frames_matched=0, max_difference_db=None)
+    difference = np.abs(result["features"] - features[indices])
+    if not np.isfinite(difference).all():
+        return dict(frames_matched=0, max_difference_db=None)
+    max_difference = float(np.max(difference))
+    matches = int(np.count_nonzero(np.all(difference <= 0.05, axis=1)))
+    return dict(frames_matched=matches, max_difference_db=max_difference)
+
+
 def sweep(port, transport, baud, seconds, hop=D.HOP):
     port_info = describe_port(port, transport)
     samples = seconds * D.FS
-    audio = D.all_clips()[:samples]
+    audio = D.all_clips(count=seconds)
     payload = D.pack(D.quantise(audio, 16, 1.0), 16)
     coordinates = np.arange(0, samples - D.WIN + 1, hop)
+    baseline_features = None
     trials = []
     with board_session(port, baud) as board:
         for speed in (1, 2, 3, 4, 5, 6, 8, 0):
@@ -28,6 +45,10 @@ def sweep(port, transport, baud, seconds, hop=D.HOP):
             trial["requested_speed"] = speed
             trial["alignment_ok"] = np.array_equal(r["first_sample"], coordinates)
             trial["zero_loss"] &= trial["alignment_ok"]
+            if baseline_features is None and trial["zero_loss"]:
+                baseline_features = r["features"]
+            if baseline_features is not None:
+                trial["surviving_alignment"] = compare_surviving(r, coordinates, baseline_features)
             trials.append(trial)
             setting = f"{speed}x" if speed else "unlimited"
             print(f"{setting:>9} requested | {trial['host_speed']:.2f}x host | "

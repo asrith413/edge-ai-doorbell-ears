@@ -4,10 +4,7 @@
 //   -> HTK mel triangles, 20 Hz .. fs/2 -> 10*log10(max(m,1e-10)) -> optional DCT-II (ortho)
 // Pure C++, no Arduino calls, so it also compiles on a laptop for testing.
 //
-// It is CORRECT but written the slow, textbook way (see dft() at the bottom).
-// Mission 3: measure how long compute() takes on the board, decide whether that is
-// fast enough, and if not, make it faster without changing a single output number
-// by more than about 0.05 dB. Ask an LLM for hints, not code, and log what you asked.
+// The optimized radix-2 FFT preserves the starter's feature definition.
 #pragma once
 #include <math.h>
 #include <stdint.h>
@@ -27,7 +24,8 @@ class FeaturePipeline {
     end();
     c = cfg;
     if (c.nfft < 16 || c.nfft > 2048 || (c.nfft & (c.nfft - 1)) || c.win > c.nfft || c.win < 2 ||
-        c.hop < 1 || c.mels < 1 || c.mels > 128 || c.mfcc < 0 || c.mfcc > c.mels) return false;
+        c.fs <= 40 || c.hop < 1 || c.hop > c.win || c.mels < 1 || c.mels > 128 ||
+        c.mfcc < 0 || c.mfcc > c.mels) return false;
     nb = c.nfft / 2 + 1;
     window = alloc(c.win); re = alloc(c.nfft); im = alloc(c.nfft); pw = alloc(nb);
     melw = alloc((size_t)c.mels * nb); melv = alloc(c.mels);
@@ -39,7 +37,7 @@ class FeaturePipeline {
         (c.mfcc && !dct)) { end(); return false; }
     // Precomputed twiddle factors and bit-reversal permutation for the radix-2 FFT.
     for (int k = 0; k < c.nfft / 2; k++) {
-      double a = 2.0 * M_PI * k / c.nfft;
+      double a = 2.0 * kPi * k / c.nfft;
       twr[k] = (float)cos(a); twi[k] = (float)-sin(a);
     }
     int bits = 0; while ((1 << bits) < c.nfft) bits++;
@@ -48,12 +46,12 @@ class FeaturePipeline {
       for (int b = 0; b < bits; b++) r = (r << 1) | ((unsigned)(i >> b) & 1u);
       brev[i] = (uint16_t)r;
     }
-    for (int n = 0; n < c.win; n++) window[n] = 0.5f - 0.5f * cosf(2.0f * (float)M_PI * n / (c.win - 1));
+    for (int n = 0; n < c.win; n++) window[n] = 0.5f - 0.5f * cosf(2.0f * (float)kPi * n / (c.win - 1));
     // HTK mel filterbank
     auto hz2mel = [](double f) { return 2595.0 * log10(1.0 + f / 700.0); };
     auto mel2hz = [](double m) { return 700.0 * (pow(10.0, m / 2595.0) - 1.0); };
     double m0 = hz2mel(20.0), m1 = hz2mel(c.fs / 2.0);
-    double *edge = (double *)malloc(sizeof(double) * (c.mels + 2));
+    double edge[128 + 2];
     for (int i = 0; i < c.mels + 2; i++) edge[i] = mel2hz(m0 + (m1 - m0) * i / (c.mels + 1));
     for (int m = 0; m < c.mels; m++)
       for (int k = 0; k < nb; k++) {
@@ -62,11 +60,10 @@ class FeaturePipeline {
         else if (f > ce && f < hi) w = (hi - f) / (hi - ce);
         melw[(size_t)m * nb + k] = (float)w;
       }
-    free(edge);
     for (int q = 0; q < c.mfcc; q++)
       for (int m = 0; m < c.mels; m++)
         dct[(size_t)q * c.mels + m] = (float)((q == 0 ? sqrt(1.0 / c.mels) : sqrt(2.0 / c.mels)) *
-                                              cos(M_PI * q * (2 * m + 1) / (2.0 * c.mels)));
+                                              cos(kPi * q * (2 * m + 1) / (2.0 * c.mels)));
     ok = true;
     return true;
   }
@@ -77,7 +74,7 @@ class FeaturePipeline {
   void compute(const float *frame, float *out) {
     for (int n = 0; n < c.win; n++) { re[n] = frame[n] * window[n]; im[n] = 0; }
     for (int n = c.win; n < c.nfft; n++) { re[n] = 0; im[n] = 0; }
-    dft();
+    fft();
     for (int k = 0; k < nb; k++) pw[k] = (re[k] * re[k] + im[k] * im[k]) / c.nfft;
     for (int m = 0; m < c.mels; m++) {
       const float *w = melw + (size_t)m * nb; float s = 0;
@@ -101,6 +98,7 @@ class FeaturePipeline {
   ~FeaturePipeline() { end(); }
 
  private:
+  static constexpr double kPi = 3.14159265358979323846;
   int nb = 0;
   float *window = nullptr, *re = nullptr, *im = nullptr, *pw = nullptr, *melw = nullptr,
         *melv = nullptr, *dct = nullptr;
@@ -112,7 +110,7 @@ class FeaturePipeline {
   // In-place iterative radix-2 Cooley-Tukey FFT. Same transform as the textbook
   // DFT in the starter, but O(N log N) with precomputed twiddles instead of
   // O(N * win) sinf/cosf calls per frame.
-  void dft() {
+  void fft() {
     const int N = c.nfft;
     for (int i = 1; i < N; i++) {                 // bit-reversal permutation
       int j = brev[i];

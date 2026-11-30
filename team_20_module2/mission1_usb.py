@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent
 def measure_usb(port):
     info = describe_port(port, "usb")
     out = dict(port=port, transport="native USB CDC", **info, bauds={}, paced=[], realtime=[])
-    audio = D.all_clips()[:5 * D.FS]
+    audio = D.all_clips(count=5)
     payload = D.pack(D.quantise(audio, 16, 1.0), 16)
     with board_session(port) as b:
         b.stream(payload[:32000], fs=D.FS, feat=False, speed=0)
@@ -34,8 +34,9 @@ def measure_usb(port):
             print(f"{speed}x paced | {evidence['received_samples']}/{len(audio)} samples | "
                   f"received {evidence['received_bytes_per_s']} B/s | zero loss={evidence['zero_loss']}")
 
+        short_clips = {D.FS: audio[:D.FS], 8000: D.all_clips(fs=8000, count=1)}
         for fs, bits in ((16000, 32), (16000, 16), (16000, 8), (8000, 16), (8000, 8)):
-            x = audio[:fs] if fs == D.FS else D.all_clips(fs=fs)[:fs]
+            x = short_clips[fs]
             pcm = x.astype("<f4").tobytes() if bits == 32 else D.pack(D.quantise(x, bits, 1.0), bits)
             fmt = "f32" if bits == 32 else D.fmt_for(bits)
             r = b.stream(pcm, fs=fs, fmt=fmt, feat=False, speed=1,

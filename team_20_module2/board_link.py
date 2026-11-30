@@ -26,6 +26,7 @@ Command line:
 Needs:  pip install pyserial numpy
 """
 import argparse
+import math
 import struct
 import threading
 import time
@@ -98,7 +99,7 @@ class Board:
     def save(self) -> dict:
         """Copy the last stored stream to flash, so it survives a power cut."""
         old = self.ser.timeout
-        self.ser.timeout = max(old, 60)
+        self.ser.timeout = max(old, 60) if old is not None else None
         try:
             rep = self.cmd("SAVE")
         finally:
@@ -119,9 +120,10 @@ class Board:
             self.ser.timeout = 5
         try:
             rep = self.cmd(f"DUMP {where}")
-            if not rep.startswith("DATA"):
+            parts = rep.split()
+            if len(parts) != 2 or parts[0] != "DATA" or not parts[1].isdecimal():
                 raise RuntimeError(rep)
-            n = int(rep.split()[1])
+            n = int(parts[1])
             buf = bytearray()
             while len(buf) < n:
                 part = self.ser.read(min(16 * 1024, n - len(buf)))
@@ -153,27 +155,38 @@ class Board:
         store              'none', 'sram' or 'psram'; max_bytes = how much room to ask for
         skip               frame numbers to deliberately NOT send (to test your loss accounting)
         """
+        if fmt not in _FMT_BYTES:
+            raise ValueError(f"Unsupported sample format: {fmt}")
+        if min(fs, win, hop, nfft, mels) <= 0 or not math.isfinite(speed) or speed < 0:
+            raise ValueError("Stream dimensions and sample rate must be positive, and speed must be finite and non-negative")
         bps = _FMT_BYTES[fmt]
         if len(payload) % bps:
             raise ValueError("payload length is not a whole number of samples")
-        if samples_per_packet * bps > 4096:
-            raise ValueError("a frame can carry at most 4096 bytes")
+        step = samples_per_packet * bps
+        if not 0 < step <= 4096:
+            raise ValueError("a data frame must carry 1 to 4096 bytes")
         n_samples = len(payload) // bps
+        packet_count = (len(payload) + step - 1) // step
+        dropped = set(skip)
+        if any(not isinstance(seq, (int, np.integer)) or not 0 <= seq < packet_count for seq in dropped):
+            raise ValueError("Skipped packet numbers must refer to data packets in the stream")
         line = (f"STREAM fs={fs} fmt={fmt} scale={scale} win={win} hop={hop} nfft={nfft} "
-                f"mels={mels} mfcc={mfcc} feat={int(feat)} store={store} max={max_bytes or len(payload)}")
+                f"mels={mels} mfcc={mfcc} feat={int(feat)} store={store} "
+                f"max={max_bytes or len(payload)} spp={samples_per_packet}")
         rep = self.cmd(line)
         if not rep.startswith("READY"):
             raise RuntimeError(rep)
         ready = _kv(rep)
         dim = ready.get("out", mfcc or mels)
 
-        got = {"frames": {}, "summary": None, "bad_crc": 0, "arrive": {}}
+        got = {"frames": {}, "summary": None, "bad_crc": 0, "bad_len": 0,
+               "duplicates": 0, "arrive": {}, "error": None}
         stop = threading.Event()
 
-        def reader():
+        def read_frames():
             buf = bytearray()
             while not stop.is_set():
-                chunk = self.ser.read(self.ser.in_waiting or 1)
+                chunk = self.ser.read(min(self.ser.in_waiting or 1, 16384))
                 if not chunk:
                     continue
                 buf += chunk
@@ -184,45 +197,81 @@ class Board:
                         break
                     if len(buf) < i + 9:
                         break
-                    ftype = bytes(buf[i + 2:i + 3]); seq, ln = struct.unpack_from("<IH", buf, i + 3)
-                    if ln > 4096:
+                    ftype = buf[i + 2]
+                    seq, ln = struct.unpack_from("<IH", buf, i + 3)
+                    if ln > 4096 or (ftype == ord("F") and ln != 8 + 4 * dim):
+                        got["bad_len"] += 1
                         del buf[:i + 2]
                         continue
                     end = i + 9 + ln + 4
                     if len(buf) < end:
                         break
-                    body = bytes(buf[i + 2:i + 9 + ln]); (crc,) = struct.unpack_from("<I", buf, i + 9 + ln)
+                    body = bytes(buf[i + 2:i + 9 + ln])
+                    (crc,) = struct.unpack_from("<I", buf, i + 9 + ln)
                     del buf[:end]
                     if zlib.crc32(body) != crc:
                         got["bad_crc"] += 1
                         continue
                     pl = body[7:]
-                    if ftype == b"F":
+                    if ftype == ord("F"):
+                        if seq in got["frames"]:
+                            got["duplicates"] += 1
+                            continue
                         first, us = struct.unpack_from("<II", pl, 0)
-                        got["frames"][seq] = (first, us, np.frombuffer(pl, "<f4", offset=8).copy())
+                        got["frames"][seq] = (first, us, np.frombuffer(pl, "<f4", offset=8))
                         got["arrive"][seq] = time.perf_counter()
-                    elif ftype == b"S":
+                    elif ftype == ord("S"):
                         got["summary"] = _kv(pl.decode(errors="replace"))
                         stop.set()
+                        return
+
+        def reader():
+            try:
+                read_frames()
+            except (OSError, ValueError) as error:
+                if not stop.is_set():
+                    got["error"] = error
+                stop.set()
 
         th = threading.Thread(target=reader, daemon=True)
-        th.start()
-
-        step = samples_per_packet * bps
+        original_timeout = self.ser.timeout
+        adjust_timeout = original_timeout is None or original_timeout > 5
+        if adjust_timeout:
+            self.ser.timeout = 5
         t0 = time.perf_counter()
-        seq = 0
-        for off in range(0, len(payload), step):
-            if speed > 0:   # a packet can only leave once its last sample "exists"
-                due = t0 + (off // bps + len(payload[off:off + step]) // bps) / (fs * speed)
-                while time.perf_counter() < due:
-                    time.sleep(min(0.002, max(0.0, due - time.perf_counter())))
-            if seq not in skip:
-                self.ser.write(frame(b"D", seq, payload[off:off + step]))
-            seq += 1
-        self.ser.write(frame(b"E", seq, b""))
-        t_sent = time.perf_counter() - t0
-        th.join(timeout=10 + n_samples / fs)
-        stop.set()
+        bytes_sent = 0
+        try:
+            th.start()
+            for seq, off in enumerate(range(0, len(payload), step)):
+                if got["error"] is not None:
+                    raise got["error"]
+                end = min(off + step, len(payload))
+                if speed > 0:   # Wait until the packet's final sample would exist.
+                    due = t0 + end / (bps * fs * speed)
+                    remaining = due - time.perf_counter()
+                    while remaining > 0:
+                        time.sleep(min(0.002, remaining))
+                        remaining = due - time.perf_counter()
+                if seq not in dropped:
+                    wire = frame(b"D", seq, payload[off:end])
+                    if self.ser.write(wire) != len(wire):
+                        raise OSError(f"Short write while sending packet {seq}")
+                    bytes_sent += end - off
+            end_frame = frame(b"E", packet_count, b"")
+            if self.ser.write(end_frame) != len(end_frame):
+                raise OSError("Short write while sending the END frame")
+            t_sent = time.perf_counter() - t0
+            th.join(timeout=10 + n_samples / fs)
+        finally:
+            stop.set()
+            if th.is_alive():
+                with suppress(OSError):
+                    self.ser.cancel_read()
+                th.join()
+            if adjust_timeout:
+                self.ser.timeout = original_timeout
+        if got["error"] is not None:
+            raise got["error"]
 
         expected = 0 if n_samples < win or not feat else 1 + (n_samples - win) // hop
         nums = sorted(got["frames"])
@@ -238,7 +287,8 @@ class Board:
         return dict(
             features=feats, frame_numbers=np.array(nums), first_sample=first, compute_us=us, lag_s=lag,
             expected_features=expected, lost_features=expected - len(nums), bad_crc_back=got["bad_crc"],
-            packets_sent=seq - len(skip), bytes_sent=len(payload), send_seconds=t_sent,
+            bad_len_back=got["bad_len"], dup_back=got["duplicates"],
+            packets_sent=packet_count - len(dropped), bytes_sent=bytes_sent, send_seconds=t_sent,
             audio_seconds=n_samples / fs, board=got["summary"], ready=ready,
         )
 

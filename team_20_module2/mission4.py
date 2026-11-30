@@ -3,6 +3,7 @@
 import argparse
 import json
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import numpy as np
 from serial import SerialException
@@ -48,7 +49,13 @@ def skip_test(board, payload, dataset):
 def write_evidence(output_dir, name, evidence):
     results = output_dir / "results"
     results.mkdir(parents=True, exist_ok=True)
-    (results / name).write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
+    with NamedTemporaryFile(dir=results, delete=False) as temporary:
+        staged = Path(temporary.name)
+    try:
+        staged.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
+        staged.replace(results / name)
+    finally:
+        staged.unlink(missing_ok=True)
 
 
 def main():
@@ -70,12 +77,12 @@ def main():
         print(dataset["class_summary"].item())
         return
 
-    audio = D.all_clips()
+    audio = D.all_clips(count=args.skip_seconds) if args.skip_only else D.all_clips()
     payload = D.pack(D.quantise(audio, 16, 1.0), 16)
     if args.skip_only:
         dataset = verify_archive(ROOT / DATASET_NAME)
         with board_session(args.port, args.baud) as board:
-            skip = skip_test(board, payload[:args.skip_seconds * D.FS * 2], dataset)
+            skip = skip_test(board, payload, dataset)
         write_evidence(args.output_dir, "mission4_skip_check.json",
                        dict(port=args.port, baud=args.baud, skip=skip))
         return
@@ -89,14 +96,21 @@ def main():
         dataset = build_dataset(r["features"], r["first_sample"])
         saved = save_recording(board, payload)
 
-    prompt_for_power_cycle()
-    with board_session(args.port, args.baud) as board:
-        after_power_cycle = verify_saved_recording(board, payload, args.baud)
-        skip = skip_test(board, payload, dataset)
-    write_archive(args.output_dir / DATASET_NAME, dataset)
     counts = {label: frames for label, _, _, frames in class_counts(dataset["label"], dataset["clip_id"])}
     evidence = dict(port=args.port, baud=args.baud, full_run=baseline, save=saved,
-                    after_power_cycle=after_power_cycle, skip=skip, per_class=counts)
+                    per_class=counts, status="saved")
+    write_archive(args.output_dir / DATASET_NAME, dataset)
+    write_evidence(args.output_dir, "mission4_live.json", evidence)
+    prompt_for_power_cycle()
+    with board_session(args.port, args.baud) as board:
+        evidence["after_power_cycle"] = verify_saved_recording(board, payload, args.baud)
+    evidence["status"] = "flash_verified"
+    write_evidence(args.output_dir, "mission4_live.json", evidence)
+
+    # Reopen after the bulk read so serial driver buffers start clean.
+    with board_session(args.port, args.baud) as board:
+        evidence["skip"] = skip_test(board, payload, dataset)
+    evidence["status"] = "complete"
     write_evidence(args.output_dir, "mission4_live.json", evidence)
     print(dataset["class_summary"].item())
 

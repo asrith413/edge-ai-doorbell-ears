@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import time
 from pathlib import Path
 
@@ -12,52 +13,32 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 import doorbell as D
-from board_link import Board, board_session, describe_port
+from board_link import board_session, describe_port
 from stream_checks import stream_evidence, timing_summary
 from team_audio import get_clip
 
-ROOT = D.__file__.rsplit("\\", 1)[0] + "\\"
-RESULTS, FIGURES = ROOT + "results\\", ROOT + "figures\\"
+ROOT = Path(__file__).resolve().parent
+RESULTS, FIGURES = ROOT / "results", ROOT / "figures"
 PORT = "COM3"
-
-
-def open_at(baud=921600):
-    b = Board(PORT, 921600)
-    b.ping()
-    if baud != 921600:
-        b.set_baud(baud)
-    return b
-
-
-def close_reset(b, baud=921600):
-    try:
-        if baud != 921600:
-            b.set_baud(921600)
-    except Exception:
-        pass
-    b.close()
 
 
 def run(baud, seconds=10, feat=True, win=480, hop=320, nfft=512, mels=40, mfcc=0,
         speed=1.0, sps=320):
     n = int(seconds * 16000)
-    x = D.all_clips()[:n].astype(np.float32)
+    x = D.all_clips(count=math.ceil(seconds))[:n]
     q = D.quantise(x, 16, 1.0)
     payload = D.pack(q, 16)
-    b = open_at(baud)
-    try:
+    with board_session(PORT, baud) as b:
         r = b.stream(payload, fs=16000, fmt="i16", scale=1.0, win=win, hop=hop,
                      nfft=nfft, mels=mels, mfcc=mfcc, feat=feat, store="none",
                      speed=speed, samples_per_packet=sps)
-    finally:
-        close_reset(b, baud)
     return r
 
 
 def measure_link(port, transport, baud, firmware, output):
     """Run the same 10-second real-time workload on either physical link."""
     port_info = describe_port(port, transport)
-    audio = D.all_clips()[:10 * D.FS]
+    audio = D.all_clips(count=10)
     q = D.quantise(audio, 16, 1.0)
     payload = D.pack(q, 16)
     with board_session(port, baud) as b:
@@ -87,7 +68,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", default=PORT)
     parser.add_argument("--compare-link", choices=("uart", "usb"))
-    parser.add_argument("--baud", type=int)
+    parser.add_argument("--baud", type=int, help="Baud for the selected --compare-link check")
     parser.add_argument("--firmware", choices=("fft", "starter"), default="fft",
                         help="Label the firmware already flashed on the board")
     parser.add_argument("--output", type=Path)
@@ -118,7 +99,7 @@ def main():
         ax.set_xlabel("time (s)"); ax.set_ylabel("mel band")
     fig.colorbar(im, ax=axs, label="dB")
     fig.suptitle("Mission 3: laptop log-mel features, one clip per class")
-    fig.savefig(FIGURES + "m3_logmel_classes.png", dpi=150, bbox_inches="tight"); plt.close(fig)
+    fig.savefig(FIGURES / "m3_logmel_classes.png", dpi=150, bbox_inches="tight"); plt.close(fig)
     out["class_clips"] = {k: int(v) for k, v in picks.items()}
 
     # ------------------------------------------------ speed=1, features on, both ports
@@ -178,8 +159,10 @@ def main():
     r = run(2000000, seconds=1, feat=True, speed=0.0)
     # run() streamed the first second of all clips (clip 0), so x is the same clip
     them = D.features(D.dequantise(q, 16, 1.0))
-    n = min(len(r["features"]), len(them))
-    diff = np.abs(r["features"][:n] - them[:n])
+    if not np.array_equal(r["first_sample"], np.arange(len(them)) * D.HOP):
+        raise RuntimeError("Numerical comparison requires a complete, aligned feature capture")
+    n = len(them)
+    diff = np.abs(r["features"] - them)
     out["board_vs_numpy"] = dict(frames=n, max_db=float(diff.max()), mean_db=float(diff.mean()),
                                  p99_db=float(np.percentile(diff, 99)))
     print(f"board vs NumPy (same int16 samples): max {diff.max():.5f} dB, "
@@ -193,7 +176,7 @@ def main():
     print(f"features.h: {out['compute_before_us']} us before -> "
           f"{out['compute_after_us']:.0f} us after ({out['speedup']:.0f}x faster)")
 
-    with open(RESULTS + "mission3.json", "w") as f:
+    with open(RESULTS / "mission3.json", "w", encoding="utf-8") as f:
         json.dump(out, f, indent=2, default=lambda o: int(o) if isinstance(o, np.integer) else o)
 
     # compute time picture
@@ -206,7 +189,7 @@ def main():
     for i, v in enumerate(vals):
         ax.text(i, v * 1.15, f"{v:.2f} ms", ha="center")
     ax.grid(axis="y", alpha=0.3, which="both"); fig.tight_layout()
-    fig.savefig(FIGURES + "m3_compute.png", dpi=150); plt.close(fig)
+    fig.savefig(FIGURES / "m3_compute.png", dpi=150); plt.close(fig)
     print("wrote results/mission3.json and 2 figures")
 
 

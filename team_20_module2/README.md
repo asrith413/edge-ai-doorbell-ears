@@ -13,6 +13,7 @@ Run the commands below from this folder.
 | Inspect loss counters and dataset | `python part4_dataset.py` | Saved run counters and the verified NPZ classification table |
 | Rebuild the dataset offline | `python mission4.py --offline` | The 7,056 retained rows and their labels, rebuilt from saved board frames |
 | Reproduce the laptop comparison | `python mission5.py --offline` | All four comparisons, heat maps and held-out classifier results |
+| Run the regression checks | `python -m unittest discover -s tests -v` | Serial failure handling, packet accounting, label and alignment checks |
 | Regenerate the report | `python make_report.py` | PDF and Markdown based on the saved measurements |
 
 The first NPZ entry, `class_summary`, shows the clip and frame totals when expanded.
@@ -40,6 +41,9 @@ separate measurement after flashing the original starter sketch.
 
 Start with the [mission records](report/mission_records.md) for observations,
 or open the [submission PDF](team_20_module2_report.pdf) for the complete report.
+See the [verification notes](report/verification.md) for the efficiency measurements.
+Mission 2's short SAVE experiment requires `--replace-recording` when a file
+already exists on the board. Mission 4 uses the full assignment recording.
 
 ---
 

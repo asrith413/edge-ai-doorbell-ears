@@ -2,13 +2,14 @@
 
 Measures what the COM (UART bridge) port really carries at 115200, 921600 and
 2,000,000 baud, the cost of the 13-byte frame header, and whether each audio
-format fits in real time.  The native USB port was not enumerated on this
-laptop (only COM3 / CH343 was present), so the USB-CDC column is theoretical.
+format fits in real time. Run mission1_usb.py for the native USB counterpart.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import time
+from pathlib import Path
 
 import numpy as np
 import matplotlib
@@ -16,14 +17,15 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 import doorbell as D
-from board_link import Board
+from board_link import board_session, describe_port
+from stream_checks import stream_evidence
 from team_audio import get_clip
 
 PORT = "COM3"
 BAUDS = [115200, 921600, 2000000]
 SPS = 320
-RESULTS = D.__file__.rsplit("\\", 1)[0] + "\\results\\"
-FIGURES = D.__file__.rsplit("\\", 1)[0] + "\\figures\\"
+ROOT = Path(__file__).resolve().parent
+RESULTS, FIGURES = ROOT / "results", ROOT / "figures"
 
 
 def make_payload(seconds=5, fs=16000, bits=16, S=1.0):
@@ -36,19 +38,12 @@ def make_payload(seconds=5, fs=16000, bits=16, S=1.0):
     return D.pack(q, bits), D.fmt_for(bits), D.dequantise(q, bits, S)
 
 
-def open_at(baud):
-    b = Board(PORT, 921600)
-    b.ping()
-    if baud != 921600:
-        b.set_baud(baud)
-    return b
-
-
 def measure(baud, seconds=5, sps=SPS, bits=16, fs=16000):
     payload, fmt, _ = make_payload(seconds, fs, bits)
-    b = open_at(baud)
-    try:
-        b.stream(payload[: max(4096, len(payload) // 10)], fs=fs, fmt=fmt, scale=1.0,
+    sample_bytes = bits // 8
+    warm_samples = max(4096 // sample_bytes, len(payload) // (10 * sample_bytes))
+    with board_session(PORT, baud) as b:
+        b.stream(payload[:warm_samples * sample_bytes], fs=fs, fmt=fmt, scale=1.0,
                  win=480, hop=320, nfft=512, mels=40, feat=False, store="none",
                  speed=0, samples_per_packet=sps)                     # warm-up
         r = b.stream(payload, fs=fs, fmt=fmt, scale=1.0, win=480, hop=320, nfft=512,
@@ -57,35 +52,24 @@ def measure(baud, seconds=5, sps=SPS, bits=16, fs=16000):
         return dict(baud=baud, sps=sps, fmt=fmt, fs=fs, seconds=seconds,
                     bytes_sent=r["bytes_sent"], send_seconds=r["send_seconds"],
                     bytes_per_s=r["bytes_sent"] / r["send_seconds"],
-                    packets=r["packets_sent"], board=r["board"])
-    finally:
-        try:
-            b.set_baud(921600)
-        except Exception:
-            pass
-        b.close()
+                    packets=r["packets_sent"], board=r["board"],
+                    delivery=stream_evidence(r, len(payload) // sample_bytes, sample_bytes))
 
 
 def realtime_row(baud, fs, bits, S=1.0):
     seconds = 1.0
     payload, fmt, _ = make_payload(seconds, fs, bits, S)
-    b = open_at(baud)
-    try:
+    with board_session(PORT, baud) as b:
         r = b.stream(payload, fs=fs, fmt=fmt, scale=S, win=480, hop=320, nfft=512,
                      mels=40, feat=False, store="none", speed=1.0,
                      samples_per_packet=sps_for(fs))
         audio = r["audio_seconds"]
+        metrics = stream_evidence(r, int(seconds * fs), bits // 8)
         return dict(baud=baud, fs=fs, bits=bits, bytes_per_s=len(payload) / audio,
                     audio_s=audio, send_s=r["send_seconds"],
                     ratio=r["send_seconds"] / audio,
-                    carries=r["send_seconds"] <= audio * 1.05,
-                    board=r["board"])
-    finally:
-        try:
-            b.set_baud(921600)
-        except Exception:
-            pass
-        b.close()
+                    carries=metrics["zero_loss"] and r["send_seconds"] <= audio * 1.05,
+                    board=r["board"], delivery=metrics)
 
 
 def sps_for(fs):
@@ -93,9 +77,13 @@ def sps_for(fs):
 
 
 def main():
-    out = {"port": PORT, "bauds": {}, "packet_sizes": [], "realtime": [],
-           "note": "native USB port not enumerated; only COM3 CH343 present"}
-    print("Ba-ud sweep (5 s of 16 kHz i16, feat=off, store=none, speed=0)")
+    global PORT
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", default=PORT)
+    args = parser.parse_args()
+    PORT = args.port
+    out = dict(port=PORT, **describe_port(PORT, "uart"), bauds={}, packet_sizes=[], realtime=[])
+    print("Baud sweep (5 s of 16 kHz i16, feat=off, store=none, speed=0)")
     for baud in BAUDS:
         row = measure(baud)
         out["bauds"][str(baud)] = row
@@ -133,20 +121,20 @@ def main():
         },
     }
 
-    with open(RESULTS + "mission1.json", "w") as f:
+    with open(RESULTS / "mission1.json", "w", encoding="utf-8") as f:
         json.dump(out, f, indent=2, default=lambda o: int(o) if isinstance(o, np.integer) else o)
 
     # ---- plot 1: measured throughput vs baud
     xs = [int(k) for k in out["bauds"]]
     ys = [out["bauds"][k]["bytes_per_s"] for k in out["bauds"]]
     fig, ax = plt.subplots(figsize=(7, 4.2))
-    ax.plot(xs, ys, "o-", label="measured COM3 (UART bridge)")
+    ax.plot(xs, ys, "o-", label=f"{PORT} host rate (UART bridge)")
     ax.plot(xs, [x / 10 for x in xs], "--", label="UART limit = baud/10")
     ax.set_xscale("log"); ax.set_yscale("log")
     ax.set_xlabel("baud"); ax.set_ylabel("payload bytes / second")
-    ax.set_title("Mission 1: measured COM3 throughput")
+    ax.set_title("Mission 1: measured UART host throughput")
     ax.grid(True, which="both", alpha=0.3); ax.legend()
-    fig.tight_layout(); fig.savefig(FIGURES + "m1_speed_baud.png", dpi=150); plt.close(fig)
+    fig.tight_layout(); fig.savefig(FIGURES / "m1_speed_baud.png", dpi=150); plt.close(fig)
 
     # ---- plot 2: samples-per-packet
     sp = [r["sps"] for r in out["packet_sizes"]]
@@ -157,7 +145,7 @@ def main():
     ax.set_ylabel("effective kB/s (2 Mbaud)")
     ax.set_title("Mission 1: 13-byte frame overhead vs packet size")
     ax.grid(True, which="both", alpha=0.3)
-    fig.tight_layout(); fig.savefig(FIGURES + "m1_packet_size.png", dpi=150); plt.close(fig)
+    fig.tight_layout(); fig.savefig(FIGURES / "m1_packet_size.png", dpi=150); plt.close(fig)
 
     # ---- plot 3: real-time ratio
     fig, ax = plt.subplots(figsize=(8, 4.6))
@@ -171,9 +159,12 @@ def main():
     ax.set_xticks(range(len(labels))); ax.set_xticklabels(labels, fontsize=7)
     ax.set_ylabel("send time / audio time")
     ax.set_title("Mission 1: can each port carry each format at speed=1?")
-    ax.legend(); fig.tight_layout(); fig.savefig(FIGURES + "m1_realtime.png", dpi=150); plt.close(fig)
+    ax.legend(); fig.tight_layout(); fig.savefig(FIGURES / "m1_realtime.png", dpi=150); plt.close(fig)
     print("wrote results/mission1.json and 3 figures")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (OSError, RuntimeError, ValueError) as error:
+        raise SystemExit(str(error)) from None

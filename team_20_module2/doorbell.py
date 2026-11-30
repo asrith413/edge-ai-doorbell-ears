@@ -92,9 +92,8 @@ def features(x, fs: int = FS, win: int = WIN, hop: int = HOP, nfft: int = NFFT,
     n = len(x)
     if n < win:
         return np.zeros((0, mfcc or mels), dtype=np.float32)
-    nframes = 1 + (n - win) // hop
-    idx = np.arange(win)[None, :] + hop * np.arange(nframes)[:, None]
-    frames = x[idx] * np.hanning(win).astype(np.float32)[None, :]
+    windows = np.lib.stride_tricks.sliding_window_view(x, win)[::hop]
+    frames = windows * np.hanning(win).astype(np.float32)
     spec = np.fft.rfft(frames, n=nfft, axis=1)
     pw = (spec.real.astype(np.float32) ** 2 + spec.imag.astype(np.float32) ** 2) / np.float32(nfft)
     mel = pw @ _mel_matrix(fs, nfft, mels).T
@@ -111,13 +110,17 @@ def label_frames(first_sample, win: int = WIN, clip_len: int = CLIP_LEN):
     cid = first // clip_len
     last = first + win - 1
     keep = (cid == last // clip_len) & (cid >= 0) & (cid < len(CLIPS))
-    labels = np.array([CLIPS[i][1] for i in cid], dtype=object)
+    labels = np.full(cid.shape, None, dtype=object)
+    valid = (cid >= 0) & (cid < len(CLIPS))
+    labels[valid] = CLIP_LABELS[cid[valid]]
     return keep, cid, labels
 
 
-def all_clips(fs: int = FS, antialias: bool = True) -> np.ndarray:
-    """All 144 one-second clips, float32, in team order."""
-    return np.concatenate([get_clip(TEAM, cid, fs=fs, antialias=antialias) for cid, _ in CLIPS])
+def all_clips(fs: int = FS, antialias: bool = True, *, count: int = len(CLIPS)) -> np.ndarray:
+    """Return the first count one-second clips in team order."""
+    if not 1 <= count <= len(CLIPS):
+        raise ValueError(f"count must be between 1 and {len(CLIPS)}")
+    return np.concatenate([get_clip(TEAM, cid, fs=fs, antialias=antialias) for cid, _ in CLIPS[:count]])
 
 
 def make_small_payload(seconds: float = 1.0):

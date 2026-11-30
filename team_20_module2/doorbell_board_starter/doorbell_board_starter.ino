@@ -22,7 +22,7 @@
 //                     'S' = stream summary as text "key=value ..."; the port is back in TEXT mode after it
 //   crc32 (same as Python's zlib.crc32) covers type, seq, len and payload.
 //
-// The feature maths lives in features.h. It is correct, and slow. See Mission 3.
+// The optimized feature pipeline lives in features.h. See Mission 3.
 
 #include <Arduino.h>
 #include <LittleFS.h>
@@ -76,12 +76,15 @@ static void sendFrame(Stream &s, char type, uint32_t seq, const uint8_t *payload
 
 static void pushSamples(Stream &s, const uint8_t *p, size_t nbytes, uint32_t base) {
   size_t n = nbytes / fmtBytes;
-  for (size_t i = 0; i < n; i++) {
+  st.samples += n;
+  if (!featOn) return;
+  // After a gap, start at the next global hop boundary.
+  size_t start = fcount ? 0 : (feat.c.hop - base % feat.c.hop) % feat.c.hop;
+  for (size_t i = start; i < n; i++) {
     float x;
     if (fmtBytes == 4) memcpy(&x, p + 4 * i, 4);
     else if (fmtBytes == 2) { int16_t q; memcpy(&q, p + 2 * i, 2); x = q * qmaxInv * scale; }
     else x = (int8_t)p[i] * qmaxInv * scale;
-    if (!featOn) continue;
     fbuf[fcount++] = x;
     if (fcount == feat.c.win) {
       uint32_t t = micros();
@@ -100,12 +103,17 @@ static void pushSamples(Stream &s, const uint8_t *p, size_t nbytes, uint32_t bas
       fcount -= feat.c.hop;
     }
   }
-  st.samples += n;
+}
+
+static void freeFeatures() {
+  feat.end();
+  free(fbuf); fbuf = nullptr;
+  free(fout); fout = nullptr;
 }
 
 static void finishStream(Stream &s, const char *why) {
   char txt[400];
-  uint32_t secs_ms = st.tLast - st.t0;
+  uint32_t secs_ms = st.framesOk ? st.tLast - st.t0 : 0;
   int n = snprintf(txt, sizeof(txt),
     "why=%s frames_ok=%u bad_crc=%u bad_len=%u seq_gaps=%u dup=%u samples=%u stored=%u where=%s store_full=%u "
     "features=%u max_us=%u avg_us=%u uart_errors=%u ms=%u",
@@ -113,7 +121,7 @@ static void finishStream(Stream &s, const char *why) {
     st.storeFull, st.featSent, st.maxUs, st.featSent ? (unsigned)(st.sumUs / st.featSent) : 0,
     (unsigned)uartErrors, secs_ms);
   sendFrame(s, 'S', 0, (const uint8_t *)txt, n);
-  feat.end(); free(fbuf); fbuf = nullptr; free(fout); fout = nullptr;
+  freeFeatures();
 }
 
 static bool kv(const char *line, const char *key, char *out, size_t cap) {
@@ -140,29 +148,39 @@ static void runStream(Stream &s, const char *line) {
   else if (!strcmp(fmtName, "i16")) { fmtBytes = 2; qmaxInv = 1.0f / 32767.0f; }
   else if (!strcmp(fmtName, "i8")) { fmtBytes = 1; qmaxInv = 1.0f / 127.0f; }
   else { s.printf("ERR fmt must be f32, i16 or i8\n"); return; }
-  if (!feat.begin(c)) { s.printf("ERR feature settings (nfft power of 2, win<=nfft, mels<=128, mfcc<=mels)\n"); return; }
+  if (!feat.begin(c)) { s.printf("ERR feature settings (0<hop<=win<=nfft, mels<=128, mfcc<=mels)\n"); return; }
   fbuf = (float *)malloc(sizeof(float) * c.win); fout = (float *)malloc(sizeof(float) * feat.outSize());
+  if (!fbuf || !fout) { freeFeatures(); s.printf("ERR feature buffer allocation\n"); return; }
   fcount = 0;
+  uint32_t spp = 0;
+  if (kv(line, "spp", v, sizeof v)) {
+    spp = strtoul(v, nullptr, 10);
+    if (!spp || spp > MAX_PAYLOAD / fmtBytes) {
+      freeFeatures();
+      s.printf("ERR invalid samples per packet\n");
+      return;
+    }
+  }
 
   char where[8] = "none"; size_t want = 0;
   kv(line, "store", where, sizeof where);
   if (kv(line, "max", v, sizeof v)) want = strtoul(v, nullptr, 10);
   freeStore();
   if (strcmp(where, "none")) {
-    if (!want) { s.printf("ERR store needs max=<bytes>\n"); feat.end(); return; }
+    if (!want) { s.printf("ERR store needs max=<bytes>\n"); freeFeatures(); return; }
     uint32_t caps = !strcmp(where, "psram") ? (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
                   : !strcmp(where, "sram") ? (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) : 0;
-    if (!caps) { s.printf("ERR store must be none, sram or psram\n"); feat.end(); return; }
-    if (caps & MALLOC_CAP_SPIRAM && !psramFound()) { s.printf("ERR no psram (Tools > PSRAM)\n"); feat.end(); return; }
+    if (!caps) { s.printf("ERR store must be none, sram or psram\n"); freeFeatures(); return; }
+    if (caps & MALLOC_CAP_SPIRAM && !psramFound()) { s.printf("ERR no psram (Tools > PSRAM)\n"); freeFeatures(); return; }
     storeBuf = (uint8_t *)heap_caps_malloc(want, caps);
     if (!storeBuf) {
       s.printf("ERR alloc %s want=%u largest=%u\n", where, (unsigned)want,
                (unsigned)heap_caps_get_largest_free_block(caps));
-      feat.end(); return;
+      freeFeatures(); return;
     }
     storeCap = want; strcpy(storeWhere, where);
   }
-  memset(&st, 0, sizeof st); st.lastSeq = -1; uartErrors = 0;
+  memset(&st, 0, sizeof st); st.lastSeq = -1; st.spp = spp; uartErrors = 0;
   s.printf("READY fs=%d fmt=%s win=%d hop=%d nfft=%d out=%d feat=%d store=%s cap=%u\n",
            c.fs, fmtName, c.win, c.hop, c.nfft, feat.outSize(), (int)featOn, storeWhere, (unsigned)storeCap);
 
@@ -193,8 +211,10 @@ static void runStream(Stream &s, const char *line) {
     uint16_t len; uint32_t seq, crc; memcpy(&len, buf + 7, 2); memcpy(&seq, buf + 3, 4); memcpy(&crc, buf + 9 + len, 4);
     char type = buf[2]; have = 0;
     if (crc32(buf + 2, 7 + len) != crc) { st.badCrc++; continue; }
+    if ((type == 'D' && (!len || len % fmtBytes || (st.spp && len / fmtBytes > st.spp))) ||
+        (type == 'E' && len) || (type != 'D' && type != 'E')) { st.badLen++; continue; }
     if ((int32_t)seq <= st.lastSeq) { st.dup++; continue; }
-    bool gap = st.lastSeq >= 0 && (int32_t)seq != st.lastSeq + 1;
+    bool gap = (int32_t)seq != st.lastSeq + 1;
     if (gap) st.seqGaps += seq - st.lastSeq - 1;
     st.lastSeq = seq; st.framesOk++; st.tLast = millis();
     if (type == 'E') { finishStream(s, "end"); return; }

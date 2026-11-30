@@ -19,6 +19,8 @@ def stream_evidence(result, expected_samples, sample_bytes, *, gaps=0):
         and board["seq_gaps"] == gaps
         and board["features"] == received_features
         and result["bad_crc_back"] == 0
+        and result.get("bad_len_back", 0) == 0
+        and result.get("dup_back", 0) == 0
         and all(board[key] == 0 for key in ("bad_crc", "bad_len", "dup", "uart_errors", "store_full"))
     )
     return dict(
@@ -29,7 +31,9 @@ def stream_evidence(result, expected_samples, sample_bytes, *, gaps=0):
         host_speed=result["audio_seconds"] / host_seconds if host_seconds else None,
         received_bytes_per_s=received_bytes / board_seconds if board_seconds else None,
         expected_features=result["expected_features"], received_features=received_features,
-        return_crc_errors=result["bad_crc_back"], board=board,
+        return_crc_errors=result["bad_crc_back"],
+        return_length_errors=result.get("bad_len_back", 0),
+        return_duplicates=result.get("dup_back", 0), board=board,
         clean=clean, zero_loss=clean and gaps == 0 and received_features == result["expected_features"],
     )
 
